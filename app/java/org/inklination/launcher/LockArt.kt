@@ -1,0 +1,144 @@
+package org.inklination.launcher
+
+import android.app.Activity
+import android.app.WallpaperManager
+import android.content.ContentValues
+import android.graphics.*
+import android.os.Build
+import android.provider.MediaStore
+import android.text.TextPaint
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+/**
+ * Pictures for the lock screen. Android lets an app replace the lock screen's wallpaper but not the
+ * lock screen itself, so each choice is drawn as an image and handed to the system.
+ */
+object LockArt {
+    val supported get() = Build.VERSION.SDK_INT >= 24
+
+    fun scene(g: Canvas, w: Float, h: Float) {
+        g.save(); g.scale(w / 100, h / 126)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = .6f; color = BLACK }
+        fun shape(c: Long, path: Path) { p.color = Theme.tone(c.toInt()); g.drawPath(path, p); g.drawPath(path, ink) }
+        fun hill(c: Long, y: Float, up: Float) = shape(c, Path().apply { moveTo(-2f, y); cubicTo(25f, y - up, 45f, y + up * .6f, 70f, y + up * .3f); quadTo(90f, y, 102f, y - up * .4f); lineTo(102f, 130f); lineTo(-2f, 130f); close() })
+        g.drawColor(Theme.tone(0xFFCFDCD8.toInt()))
+        shape(0xFFC5694C, Path().apply { addCircle(76f, 34f, 11f, Path.Direction.CW) })
+        shape(0xFF7FA6BD, Path().apply { moveTo(-2f, 58f); lineTo(8f, 48f); lineTo(20f, 62f); lineTo(38f, 38f); lineTo(60f, 62f); lineTo(77f, 50f); lineTo(102f, 72f); lineTo(102f, 130f); lineTo(-2f, 130f); close() })
+        hill(0xFFA9B98A, 74f, 10f); hill(0xFF7D9A78, 92f, 8f); hill(0xFFE3CF97, 112f, 7f)
+        g.restore()
+    }
+
+    /**
+     * Null when there is nothing to show yet, such as statistics before the first sync. With [clock], the
+     * middle stays empty for the large clock Android 12 and later draw there.
+     */
+    fun draw(kind: String, w: Int, h: Int, clock: Boolean): Bitmap? {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val g = Canvas(bmp)
+        g.drawColor(WHITE)
+        val fw = w.toFloat()
+        val fh = h.toFloat()
+        when (kind) {
+            "wallpaper" -> Backdrop.decode(File(Prefs.dir("pictures"), "lock"), w)?.let { Covers.crop(g, it, fw, fh) } ?: scene(g, fw, fh)
+            "cover" -> {
+                val b = Local.book(Prefs.lastOpened) ?: return null
+                val c = Covers.bitmap(b, w)
+                if (c != null) Covers.crop(g, c, fw, fh) else Covers.drawPlain(g, b, fw, fh)
+            }
+            "stats" -> {
+                val s = ReadingStats.cached() ?: return null
+                val pad = w * .08f
+                val t = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = BLACK }
+                fun put(str: String, x: Float, y: Float, size: Float, f: Typeface, center: Boolean = false) { t.typeface = f; t.textSize = size; t.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT; g.drawText(str, x, y, t) }
+                val split = clock && Build.VERSION.SDK_INT >= 31
+                val days = if (s.streak == 1) "1 day" else "${s.streak} days"
+                if (split) {
+                    put(Days.time(s.today), pad, h * .24f, w * .1f, Theme.display)
+                    put("read today", pad, h * .24f + w * .06f, w * .042f, Theme.sans)
+                    put(days, w * .56f, h * .24f, w * .1f, Theme.display)
+                    put("in a row", w * .56f, h * .24f + w * .06f, w * .042f, Theme.sans)
+                } else {
+                    // Older lock screens put their clock near the top, so the figures start below it.
+                    put(Days.time(s.today), pad, h * .37f, w * .15f, Theme.display)
+                    put("read today", pad, h * .37f + w * .06f, w * .042f, Theme.sans)
+                    put("$days in a row", pad, h * .9f, w * .05f, Theme.display)
+                }
+                val week = s.lastDays(7)
+                val top = (week.maxOfOrNull { it.second } ?: 0).coerceAtLeast(60)
+                val base = h * if (split) .83f else .76f
+                val slot = (w - 2 * pad) / 7
+                week.forEachIndexed { i, (day, sec) ->
+                    val x = pad + i * slot
+                    val bar = h * (if (split) .08f else .22f) * sec / top
+                    val p = Paint().apply { color = if (i == 6) Theme.timeDark else Theme.time }
+                    g.drawRect(x + slot * .1f, base - bar, x + slot * .9f, base, p)
+                    put("${(sec + 30) / 60}", x + slot / 2, base - bar - w * .015f, w * .034f, Theme.sansBold, true)
+                    put(day, x + slot / 2, base + w * .045f, w * .034f, Theme.sans, true)
+                }
+            }
+            else -> return null
+        }
+        return bmp
+    }
+
+    private fun stamp(): String = "2|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
+        "wallpaper" -> File(Prefs.dir("pictures"), "lock").lastModified().toString()
+        "cover" -> "${Prefs.lastOpened}"
+        "stats" -> ReadingStats.cached()?.let { "${it.today}/${it.streak}/${Days.key(Days.today())}" } ?: ""
+        else -> ""
+    }
+
+    /** Hands the chosen picture to Android, but only when it would look different. */
+    fun update(a: LauncherActivity, told: (Boolean) -> Unit = {}) {
+        if (!supported || Prefs.lock == "off") return
+        a.work({
+            val s = stamp()
+            if (s == Prefs.lockShown) return@work true
+            val d = a.resources.displayMetrics
+            val b = draw(Prefs.lock, d.widthPixels, d.heightPixels, true) ?: return@work false
+            if (Build.VERSION.SDK_INT >= 24) WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK)
+            Prefs.lockShown = s
+            true
+        }, { told(false) }, told)
+    }
+
+    /** Saves the picture where a device's own "sleep screen" setting can find it. */
+    fun export(a: LauncherActivity) {
+        if (Build.VERSION.SDK_INT < 29) return
+        a.work({
+            val d = a.resources.displayMetrics
+            val b = draw(if (Prefs.lock == "off") "wallpaper" else Prefs.lock, d.widthPixels, d.heightPixels, false) ?: throw ApiError(0, "There is nothing to draw yet. Open a book first.")
+            val v = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "inklination-sleep-${System.currentTimeMillis()}.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Inklination")
+            }
+            val u = a.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: throw IOException("no store")
+            a.contentResolver.openOutputStream(u)!!.use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }, { a.toast(it) }) { a.toast("Saved to Pictures/Inklination.") }
+    }
+}
+
+/** Reading time by day, from the server's calendar. */
+class ReadingStats(json: String) {
+    val days = HashMap<String, Int>()
+    init { for (o in JSONObject(json).getJSONArray("days").objects()) days[o.getString("day")] = o.optInt("readingSeconds") }
+    val today get() = days[Days.key(Days.today())] ?: 0
+    /** Days in a row with reading. Today only counts against it once the day is over. */
+    val streak: Int get() {
+        var n = 0
+        var back = if (today > 0) 0 else 1
+        while ((days[Days.key(Days.ago(back))] ?: 0) > 0) { n++; back++ }
+        return n
+    }
+    fun lastDays(n: Int): List<Pair<String, Int>> = (n - 1 downTo 0).map { val c = Days.ago(it)
+        java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(c.time) to (days[Days.key(c)] ?: 0) }
+
+    companion object {
+        const val PATH = "/user-statistics/reading-calendar?period=last-12-months"
+        fun cached(): ReadingStats? = try { Api.cached(PATH)?.let { ReadingStats(it) } } catch (e: org.json.JSONException) { null }
+    }
+}

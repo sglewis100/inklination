@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- Books and KOReader's data stay in this app's own folder, so none of these are needed. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
+
+    <application
+        android:networkSecurityConfig="@xml/network"
+        android:requestLegacyExternalStorage="false"
+        tools:targetApi="29"
+        tools:replace="android:requestLegacyExternalStorage">
+        <activity
+            android:name="org.inklination.launcher.LauncherActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:stateNotNeeded="true"
+            android:taskAffinity="org.inklination.launcher.home"
+            android:theme="@style/Launcher"
+            android:windowSoftInputMode="stateHidden|adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:priority="1">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- KOReader ends its whole process when it quits, so it gets one of its own. -->
+        <activity android:name="org.koreader.launcher.MainActivity" android:process=":reader">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <activity android:name="org.koreader.launcher.CrashReportActivity" android:process=":crash" />
+        <activity android:name="org.koreader.launcher.TestActivity" tools:node="remove" />
+    </application>
+</manifest>

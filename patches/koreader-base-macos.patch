@@ -1,0 +1,23 @@
+diff --git a/Makefile.defs b/Makefile.defs
+index 5d58634..61e09ab 100644
+--- a/Makefile.defs
++++ b/Makefile.defs
+@@ -46,6 +46,7 @@ else
+ endif
+ 
+ TOOLCHAIN_DIR = $(abspath $(KOR_BASE)/toolchain)
++DARWIN_HOST := $(filter Darwin,$(shell uname -s))
+ export ANDROID_HOME := $(or $(ANDROID_HOME),$(ANDROID_SDK_ROOT),$(TOOLCHAIN_DIR)/android-sdk-linux)
+ export ANDROID_SDK_ROOT := $(ANDROID_HOME)
+ export ANDROID_NDK_HOME := $(or $(ANDROID_NDK_HOME),$(ANDROID_NDK_ROOT),$(TOOLCHAIN_DIR)/android-ndk-r23c)
+@@ -263,8 +264,8 @@ SYMLINK += -snfr
+ 
+ # set cross-compiler/host CC and CXX
+ ifneq (,$(USE_CLANG))
+-	HOSTCC:=$(call ensure_exe_abspath,clang)
+-	HOSTCXX:=$(call ensure_exe_abspath,clang++)
++	HOSTCC:=$(if $(DARWIN_HOST),/usr/bin/clang,$(call ensure_exe_abspath,clang))
++	HOSTCXX:=$(if $(DARWIN_HOST),/usr/bin/clang++,$(call ensure_exe_abspath,clang++))
+ 	ifdef CHOST
+ 		CC:=$(call ensure_exe_abspath,$(CHOST)-clang)
+ 		CXX:=$(call ensure_exe_abspath,$(CHOST)-clang++)

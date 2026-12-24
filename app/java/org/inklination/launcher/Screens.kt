@@ -1,0 +1,634 @@
+package org.inklination.launcher
+
+import android.content.Intent
+import android.net.Uri
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.koreader.launcher.R
+import java.text.SimpleDateFormat
+import java.util.*
+import kotlin.math.max
+import kotlin.math.min
+
+private fun size(bytes: Long) = if (bytes <= 0) "" else if (bytes < 100_000) "${bytes / 1000 + 1} KB" else String.format(Locale.getDefault(), "%.1f MB", bytes / 1e6)
+private fun percent(p: Float) = "${(p * 100).toInt()}%"
+private fun pages(total: Int, per: Int) = max(1, (total + per - 1) / max(1, per))
+
+/** Opens a saved book, or its page when it still has to be downloaded. */
+private fun Screen.tap(b: Book) { if (Local.file(b.id) != null) Local.read(a, b) else a.go(BookScreen(a, b, tab)) }
+
+private fun Screen.note(b: Book): String {
+    val here = Local.file(b.id) != null
+    val p = Local.progress(b) ?: 0f
+    return when { b.finished -> "Finished"; p > 0.005f -> "Reading, ${percent(p)}"; here -> "On device"; else -> "On server" }
+}
+
+private fun Screen.cover(b: Book, w: Int, caption: Boolean): View {
+    val v = CoverView(a, b, w, m.px(2))
+    val cell = if (!caption) v else k.col(m.s(2), v, k.gapH(m.s(2)), k.text(b.title, 14, bold = true), k.text(note(b), 13))
+    with(k) { cell.click { tap(b) } }
+    cell.contentDescription = "${b.title}, ${b.author}, ${note(b)}"
+    cell.setOnLongClickListener { a.go(BookScreen(a, b, tab)); true }
+    return cell
+}
+
+private fun Screen.bookRow(b: Book, h: Int, extra: String, action: View?): View {
+    val th = h - m.s(18)
+    val r = k.row(m.s(if (m.narrow) 10 else 14), CoverView(a, b, th * 2 / 3, m.px(2)),
+        with(k) { col(m.s(2), text(b.title, if (m.narrow) 16 else 19, font = Theme.display), text(b.author, 15), if (m.small) null else text(extra, 14)).weight() }, action)
+    return with(k) { FrameLayout(a).apply {
+        addView(r, FrameLayout.LayoutParams(MATCH, MATCH))
+        addView(line(), FrameLayout.LayoutParams(MATCH, m.px(2), Gravity.BOTTOM))
+        click { tap(b) }
+        contentDescription = "${b.title}, ${b.author}, $extra"
+        size(MATCH, h)
+    } }
+}
+
+private fun Screen.header(title: String, right: View? = null): View = with(k) {
+    row(m.s(12), iconButton(R.drawable.ic_prev, "Back") { a.back() }, title(title).weight(), right).size(MATCH, m.tap)
+}
+
+private fun Screen.message(s: String, action: String? = null, on: () -> Unit = {}): View = with(k) {
+    col(m.gap, text(s, 17, lines = 6), action?.let { button(it, h = m.s(56), size = 17) { on() } })
+}
+
+private fun Screen.getButton(b: Book, w: Int): View {
+    val s = Downloads.state(b.id)
+    return with(k) {
+        when {
+            Local.file(b.id) != null -> button("Read") { Local.read(a, b) }.size(w, m.tap)
+            s != null && s.error == null -> col(m.s(6), text(if (s.running) "Getting ${percent(s.pct)}" else "Queued", 14, bold = true), progress(s.pct)).size(w, WRAP)
+            b.fileId == 0 -> text("No readable file", 14, lines = 2).size(w, WRAP)
+            else -> button(if (s?.error != null) "Try again" else "Download", filled = false) { Downloads.start(b) }.size(w, m.tap)
+        }
+    }
+}
+
+// Home ------------------------------------------------------------------------------------------
+
+class HomeScreen(a: LauncherActivity) : Screen(a) {
+    private var reading = emptyList<Book>()
+    private var next = emptyList<Book>()
+    private var added = emptyList<Book>()
+    private var stats: ReadingStats? = null
+    private var year: Int? = null
+    private var offline = false
+
+    override fun open() {
+        if (!Api.signedIn) return
+        offline = false
+        val lost = { _: String -> if (!offline) { offline = true; redraw() } }
+        fun shelf(type: String, n: Int, use: (List<Book>) -> Unit) = live("/dashboard/scrollers/$type?limit=$n", null, lost) { use(Book.cards(JSONObject(it).getJSONArray("books"))) }
+        shelf("continue-reading", 8) { reading = it }
+        shelf("up-next-in-series", 12) { next = it }
+        shelf("recently-added", 12) { added = it }
+        live(ReadingStats.PATH, null, lost) { stats = ReadingStats(it); LockArt.update(a) }
+        live(FinishedBooks.path(), null, lost) { year = FinishedBooks(it).year.sum() }
+    }
+
+    override fun build(): View = with(k) {
+        val left = SimpleDateFormat(if (m.narrow) "EEE, MMM d" else "EEEE, MMMM d", Locale.getDefault()).format(Date())
+        val said = if (!Api.signedIn || m.small && !offline) null else if (offline) "Offline" else Prefs.lastSync.takeIf { it.isNotEmpty() }?.let { "Synced $it" }
+        val top = row(m.s(14), text(left, bold = true).weight(), said?.let { text(it) },
+            iconButton(R.drawable.ic_search, "Search") { a.go(SearchScreen(a)) }).size(MATCH, m.tap)
+        val last = Local.book(Prefs.lastOpened)?.takeIf { b -> !b.finished && reading.none { it.id == b.id } }
+        val now = last ?: reading.firstOrNull() ?: Local.all().firstOrNull()
+        if (!Api.signedIn && now == null) return@with col(m.gap, top, title("Welcome to Inklination", lines = 2),
+            message("Connect to your BookOrbit server to see your library here.", "Connect to a server") { a.go(ServerScreen(a)) })
+        if (now == null) return@with col(m.gap, top, title("Nothing open yet"), message(if (offline) "The server could not be reached, and no books are saved on this device." else "Pick something from your library to start reading.",
+            "Open library") { a.go(LibraryScreen(a, Shelf("All Books")), clear = true) })
+
+        val sideways = m.wpx > m.hpx
+        val out = if (Api.signedIn) null else message("You are signed out of BookOrbit. Books on this device still open.", "Sign in") { a.go(ServerScreen(a)) }
+        col(m.gap, top, hero(now), out, figures(), Fill(a) { w, h -> shelves(w, h, now) }.fillH()).also { if (sideways) it.setPadding(0, 0, 0, 0) }
+    }
+
+    private fun hero(b: Book): View = with(k) {
+        val sideways = m.wpx > m.hpx
+        val w = m.px(when { sideways -> m.h * .22f; m.small -> 100f; m.narrow -> 150f; m.big -> m.w * .3f; else -> m.w * .3f })
+        val p = Local.progress(b) ?: 0f
+        val size = when { m.small -> 24; m.narrow -> 27; m.big -> 42; else -> 34 } * (if (b.title.length > 28) .8f else 1f)
+        val here = Local.file(b.id) != null
+        val s = Downloads.state(b.id)
+        val go = when {
+            here -> button(if (p > 0.005f) "Resume reading" else "Start reading", h = m.s(56), size = 18) { Local.read(a, b) }
+            s != null && s.error == null -> button("Downloading", filled = false, h = m.s(56), size = 18) { a.go(AddScreen(a)) }
+            else -> button("Download to read", h = m.s(56), size = 18) { a.go(BookScreen(a, b, "Home")) }
+        }.size(MATCH, m.s(56))
+        val info = col(m.s(4), text(b.title, size, lines = if (m.small) 2 else 3, font = Theme.display), text(b.author, 17), b.series?.let { text(it, 15) }, spring(),
+            text(percent(p) + " read", 15, bold = true), k.gapH(m.s(3)), progress(p), if (m.narrow) null else k.gapH(m.s(10)), if (m.narrow) null else go)
+        val cover = CoverView(a, b, w, m.px(2)).apply { click { a.go(BookScreen(a, b, "Home")) } }
+        info.minimumHeight = w * 3 / 2 // as tall as the cover, or taller when the title needs it
+        val r = row(m.s(if (m.narrow) 14 else 22), cover, info.weight(1f, WRAP), align = Gravity.TOP)
+        if (m.narrow) col(m.s(12), r, go) else r
+    }
+
+    private fun figures(): View? = with(k) {
+        val s = stats ?: return@with null
+        val f = if (m.small) 22 else if (m.narrow) 24 else 26
+        fun fig(n: String, l: String) = col(m.s(2), text(n, f, font = Theme.display), text(l, 14))
+        val week = s.lastDays(7)
+        val chart = if (m.narrow) null else bars(week.map { it.second }, m.s(44), m.s(3)).size(m.s(140), m.s(44))
+        val r = row(m.s(10), fig(Days.time(s.today), "read today").weight(), fig(if (s.streak == 1) "1 day" else "${s.streak} days", "in a row").weight(),
+            year?.let { fig("$it", "this year").weight(.8f) }, chart)
+        r.setPadding(0, m.s(12), 0, m.s(12))
+        with(k) { r.click { a.go(StatsScreen(a), clear = true) } }
+        r.contentDescription = "Reading statistics"
+        col(0, line(), r, line())
+    }
+
+    private fun shelves(w: Int, h: Int, now: Book): View = with(k) {
+        val local = Local.all().filter { it.id != now.id && !it.finished }
+        val up = (reading.filter { it.id != now.id } + next + local).distinctBy { it.id }
+        val lists = listOf("Up next" to up, "Recently added" to added.filter { it.id != now.id }).filter { it.second.isNotEmpty() }
+        val head = m.s(16) * 3 / 2 + m.s(9)
+        val rows = min(lists.size, max(1, (h + m.gap) / (head + m.px(150) + m.gap)))
+        val room = (h - m.gap * (rows - 1)) / max(1, rows) - head
+        if (room < m.px(66)) return@with View(a)
+        col(m.gap, *lists.take(rows).map { (name, list) ->
+            val gap = m.s(12)
+            var n = 4
+            var cw = min(room * 2 / 3, (w - (n - 1) * gap) / n)
+            while (n < list.size && (n + 1) * cw + n * gap <= w) n++
+            if (n * cw + (n - 1) * gap > w) cw = (w - (n - 1) * gap) / n
+            val shown = list.take(n)
+            val spread = if (shown.size == n && n > 1) (w - n * cw) / (n - 1) else gap
+            col(m.s(9), head(name), row(spread, *shown.map { cover(it, cw, false) }.toTypedArray()))
+        }.toTypedArray())
+    }
+}
+
+/** Finished books by month, from the server. */
+class FinishedBooks(json: String) {
+    val year = IntArray(12)
+    init { val y = Days.today().get(Calendar.YEAR); for (o in JSONObject(json).getJSONArray("months").objects()) if (o.getInt("year") == y) year[o.getInt("month") - 1] = o.getInt("count") }
+    companion object { fun path() = "/user-statistics/finished-books?period=${Days.today().get(Calendar.YEAR)}" }
+}
+
+private fun Kit.bars(v: List<Int>, h: Int, gap: Int, color: Int = Theme.time, last: Int = Theme.timeDark): View = object : View(c) {
+    val p = android.graphics.Paint()
+    override fun onDraw(g: android.graphics.Canvas) {
+        val top = max(1, v.maxOrNull() ?: 1)
+        val s = (width + gap).toFloat() / v.size
+        v.forEachIndexed { i, x -> p.color = if (i == v.size - 1) last else color
+            g.drawRect(i * s, height - max(if (x > 0) m.px(3).toFloat() else m.px(1).toFloat(), height.toFloat() * x / top), (i + 1) * s - gap, height.toFloat(), p) }
+    }
+}.apply { layoutParams = LinearLayout.LayoutParams(MATCH, h); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+// Library ---------------------------------------------------------------------------------------
+
+class LibraryScreen(a: LauncherActivity, val shelf: Shelf, private var filter: Int = 0) : Screen(a) {
+    override val tab = "Library"
+    private var page = 0
+    private var per = 0
+    private var total = 0
+    private var books: List<Book>? = null
+    private var error: String? = null
+    private var asked = ""
+    private val seed = Random().nextInt(1 shl 30)
+
+    private fun load(n: Int) {
+        if (filter == 1) {
+            val all = Local.all()
+            total = all.size
+            page = page.coerceIn(0, pages(total, n) - 1)
+            books = all.drop(page * n).take(n)
+            return
+        }
+        val (path, q) = shelf.request(page, n, listOf(null, null, "unread", "finished")[filter], seed)
+        if (path + q == asked) return
+        asked = path + q
+        books = null
+        error = null
+        val mine = asked
+        live(path, q, { if (mine == asked) { error = it; redraw() } }) { if (mine == asked) { val o = JSONObject(it); total = o.getInt("total"); books = Book.cards(o.getJSONArray("items")) } }
+    }
+
+    private fun turn(d: Int) { val p = page + d; if (per > 0 && p in 0 until pages(total, per)) { page = p; redraw() } }
+
+    override fun build(): View = with(k) {
+        val name = row(m.s(8), title(shelf.name, if (shelf.name.length > 10) 27 else 34).apply { layoutParams = LinearLayout.LayoutParams(WRAP, WRAP) }, icon(R.drawable.ic_down, size = 24)).apply {
+            click { a.go(BrowseScreen(a, false)) }; contentDescription = "${shelf.name}. Browse by something else" }
+        val top = row(m.s(8), name.weight(), iconButton(R.drawable.ic_search, "Search") { a.go(SearchScreen(a)) },
+            if (m.narrow) iconButton(R.drawable.ic_plus, "Add books", filled = true) { a.go(AddScreen(a)) } else button("Add books", icon = R.drawable.ic_plus) { a.go(AddScreen(a)) }).size(MATCH, m.tap)
+        // The title may be long; it gives way before the buttons do.
+        (name.getChildAt(0) as android.widget.TextView).maxWidth = m.wpx - 2 * m.pad - (if (m.rail) m.railW else 0) - 2 * m.tap - m.s(if (m.narrow) 60 else 170)
+        col(m.gap, top, segments(listOf("All", "On device", "Unread", "Finished"), filter, if (m.narrow) 13 else 15) { filter = it; page = 0; asked = ""; redraw() },
+            Fill(a) { w, h -> grid(w, h) }.fillH())
+    }
+
+    private fun grid(w: Int, h: Int): View = with(k) {
+        val room = h - m.tap - m.gap
+        val gx = m.s(if (m.narrow) 14 else 18)
+        val gy = m.s(if (m.small) 8 else 14)
+        val words = (m.text(14) + m.text(13)).toInt() * 14 / 10 + m.s(10)
+        // Try every sensible grid and keep the one that fills the panel best.
+        var cols = 1; var rows = 1; var cw = 1; var best = 0L
+        val least = if (m.small) 74 else if (m.narrow) 78 else 94
+        for (c in (if (m.narrow) 3 else 3)..8) for (r in 1..6) {
+            val x = min((w - (c - 1) * gx) / c, ((room - (r - 1) * gy) / r - words) * 2 / 3)
+            if (x < m.px(least)) continue
+            val seen = min(x, m.px(170)).toLong() // past this size, more books beat bigger covers
+            val area = c * r * seen * seen
+            if (area > best) { best = area; cols = c; rows = r; cw = x }
+        }
+        if (best == 0L) { cols = max(1, w / m.px(110)); cw = min((w - (cols - 1) * gx) / cols, max(1, room - words) * 2 / 3) }
+        per = cols * rows
+        load(per)
+        val p = object : Pager { override fun prev() = turn(-1); override fun next() = turn(1) }
+        pager = p
+        val slot = (w - (cols - 1) * gx) / cols
+        val list = books
+        val body: View = when {
+            list == null && error != null -> message(error!!, "Try again") { asked = ""; redraw() }
+            list == null -> text("Loading", 17)
+            list.isEmpty() -> message(when (filter) { 1 -> "No books are saved on this device yet."; 2 -> "No unread books here."; 3 -> "No finished books here."; else -> "This list is empty." })
+            else -> col(gy, *list.chunked(cols).map { r -> row(gx, *r.map { cover(it, cw, true).size(slot, WRAP) }.toTypedArray(), align = Gravity.TOP) }.toTypedArray())
+        }
+        val by = if (filter == 1) "Newest first" else if (!shelf.sortable) (if (shelf.kind == "random") "Shuffled" else "Newest first") else null
+        val label = SORTS.firstOrNull { it.second == Prefs.sort }?.first ?: "Title"
+        val left = if (by != null) text(by) else row(0, button(if (m.narrow) label else "Sort: $label", filled = false, trailing = R.drawable.ic_down) { a.go(SortScreen(a) { page = 0; asked = "" }) })
+        val n = pages(total, per)
+        col(0, body.fillH(), pager(if (m.narrow) "${page + 1} of $n" else "Page ${page + 1} of $n", left, p, page > 0, page < n - 1))
+    }
+}
+
+private class Kind(val name: String, val icon: Int, val about: String, val open: (LauncherActivity, Boolean) -> Screen)
+
+private fun list(a: LauncherActivity, add: Boolean, s: Shelf): Screen = if (add) AddListScreen(a, s) else LibraryScreen(a, s)
+
+private val KINDS = listOf(
+    Kind("All Books", R.drawable.ic_all, "Everything") { a, add -> list(a, add, Shelf("All Books")) },
+    Kind("Recent Books", R.drawable.ic_recent, "Newest first") { a, add -> list(a, add, Shelf("Recent Books", "recent")) },
+    Kind("Series", R.drawable.ic_series, "In reading order") { a, add -> GroupScreen(a, "Series", add) },
+    Kind("Authors", R.drawable.ic_authors, "A to Z") { a, add -> GroupScreen(a, "Authors", add) },
+    Kind("Random Books", R.drawable.ic_random, "Surprise me") { a, add -> list(a, add, Shelf("Random Books", "random")) },
+    Kind("Libraries", R.drawable.ic_libs, "Your shelves") { a, add -> GroupScreen(a, "Libraries", add) },
+    Kind("Collections", R.drawable.ic_coll, "Hand picked") { a, add -> GroupScreen(a, "Collections", add) },
+    Kind("SmartScopes", R.drawable.ic_scope, "Saved filters") { a, add -> GroupScreen(a, "SmartScopes", add) })
+
+private fun Screen.kinds(h: Int, add: Boolean): View = with(k) {
+    val g = m.gap
+    val cell = min((h - 3 * g) / 4, m.s(150))
+    grid(2, g, g, KINDS.map { x ->
+        row(m.s(if (m.narrow) 9 else 14), icon(x.icon, size = if (m.narrow) 24 else 32),
+            col(m.s(3), text(x.name, if (m.narrow) 15 else 18, bold = true, lines = if (m.small) 2 else 1), if (cell > m.px(58)) text(x.about, 14) else null).weight()).apply {
+            background = tappable(box()); setPadding(m.s(if (m.narrow) 10 else 16), 0, m.s(8), 0)
+            click { a.go(x.open(a, add)) }; contentDescription = x.name
+        }
+    }, cell)
+}
+
+class BrowseScreen(a: LauncherActivity, private val add: Boolean) : Screen(a) {
+    override val tab = "Library"
+    override fun build(): View = with(k) { col(m.gap, header("Browse by"), Fill(a) { _, h -> kinds(h, add) }.fillH()) }
+}
+
+class SortScreen(a: LauncherActivity, private val changed: () -> Unit) : Screen(a) {
+    override val tab = "Library"
+    private var page = 0
+    override fun build(): View = with(k) {
+        col(m.gap, header("Sort by", button(if (m.narrow) "Show" else "Show books") { a.back() }),
+            segments(listOf("Ascending", "Descending"), if (Prefs.sortDesc) 1 else 0) { Prefs.sortDesc = it == 1; changed(); redraw() },
+            Fill(a) { _, h ->
+                val least = max(m.tap, m.px(44))
+                val whole = (h / least) >= 11
+                val rows = if (whole) 11 else max(1, (h - m.tap - m.gap) / least)
+                val rh = min((if (whole) h else h - m.tap - m.gap) / rows, m.s(64))
+                val n = pages(SORTS.size, rows * 2)
+                page = page.coerceIn(0, n - 1)
+                val now = SORTS.drop(page * rows * 2).take(rows * 2)
+                fun column(l: List<Pair<String, String>>) = col(0, line(), *l.map { (name, key) ->
+                    val on = Prefs.sort == key
+                    FrameLayout(a).apply {
+                        setBackgroundColor(if (on) Theme.accent else WHITE)
+                        addView(row(m.s(6), text(name, 16, bold = true, color = if (on) Theme.ink(Theme.accent) else BLACK).weight(), if (on) icon(R.drawable.ic_check, Theme.ink(Theme.accent), 20) else null)
+                            .apply { setPadding(m.s(10), 0, m.s(8), 0) }, FrameLayout.LayoutParams(MATCH, MATCH))
+                        addView(line(1f), FrameLayout.LayoutParams(MATCH, max(1, m.px(1)), Gravity.BOTTOM))
+                        click { Prefs.sort = key; changed(); redraw() }
+                        contentDescription = name; isSelected = on
+                        size(MATCH, rh)
+                    }
+                }.toTypedArray())
+                val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
+                pager = p
+                col(0, row(m.s(if (m.narrow) 10 else 18), column(now.take(rows)).weight(), column(now.drop(rows)).weight(), align = Gravity.TOP).fillH(),
+                    if (whole) null else pager("${page + 1} of $n", text("22 ways to sort"), p, page > 0, page < n - 1))
+            }.fillH())
+    }
+}
+
+/** Series, authors, libraries, collections and SmartScopes, one page at a time. */
+class GroupScreen(a: LauncherActivity, private val kind: String, private val add: Boolean) : Screen(a) {
+    override val tab = "Library"
+    private class Entry(val name: String, val about: String, val covers: List<Pair<Int, String>>, val shelf: Shelf)
+    private var page = 0
+    private var total = 0
+    private var asked = ""
+    private var error: String? = null
+    private var entries: List<Entry>? = null
+    private val paged = kind == "Series" || kind == "Authors"
+
+    private fun count(n: Int) = if (n == 1) "1 book" else "$n books"
+
+    private fun load(n: Int) {
+        val path = when (kind) {
+            "Series" -> "/series?page=$page&size=$n"
+            "Authors" -> "/authors?page=$page&size=$n&sort=sortName"
+            "Libraries" -> "/libraries"
+            "Collections" -> "/collections"
+            else -> "/smart-scopes"
+        }
+        if (path == asked) return
+        asked = path
+        entries = null
+        error = null
+        live(path, null, { if (path == asked) { error = it; redraw() } }) { s ->
+            if (path != asked) return@live
+            val items = if (paged) JSONObject(s).let { total = it.getInt("total"); it.getJSONArray("items") } else JSONArray(s).also { total = it.length() }
+            entries = items.objects().map { o ->
+                val name = o.getString("name")
+                val id = o.getInt("id")
+                when (kind) {
+                    "Series" -> { val v = o.optJSONObject("coverVersionByBookId"); val ids = o.optJSONArray("coverBookIds")
+                        val read = o.optInt("readCount"); val of = o.optInt("bookCount")
+                        Entry(name, listOfNotNull(o.optJSONArray("authors")?.strings()?.firstOrNull(), count(of) + if (read > 0) ", $read finished" else "").joinToString("\n"),
+                            if (ids == null) emptyList() else List(min(3, ids.length())) { ids.getInt(it) to (v?.optString("${ids.getInt(it)}") ?: "1") }, Shelf(name, "series", id, name)) }
+                    "Authors" -> Entry(name, count(o.optInt("bookCount")), if (o.isNull("coverBookId")) emptyList() else listOf(o.optInt("coverBookId") to o.optString("coverVersion", "1")), Shelf(name, "author", id, name))
+                    "Libraries" -> Entry(name, "", emptyList(), Shelf(name, "library", id))
+                    "Collections" -> Entry(name, count(o.optInt("bookCount")), emptyList(), Shelf(name, "collection", id))
+                    else -> Entry(name, if (o.isNull("bookCount")) "" else count(o.optInt("bookCount")), emptyList(), Shelf(name, "scope", id))
+                }
+            }
+        }
+    }
+
+    override fun build(): View = with(k) {
+        col(m.gap, header(kind), Fill(a) { _, h ->
+            val art = kind == "Series" || kind == "Authors"
+            val rh = m.s(if (!art) 68 else if (m.small) 80 else 100)
+            val room = h - m.tap - m.gap - m.px(2)
+            val per = max(1, room / rh)
+            load(per)
+            val n = pages(total, per)
+            page = page.coerceIn(0, n - 1)
+            val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
+            pager = p
+            val list = entries?.let { if (paged) it else it.drop(page * per).take(per) }
+            val th = rh - m.s(20)
+            val body: View = when {
+                list == null && error != null -> message(error!!, "Try again") { asked = ""; redraw() }
+                list == null -> text("Loading", 17)
+                list.isEmpty() -> message("There are no ${kind.lowercase()} on your server yet.".replace("smartscopes", "SmartScopes"))
+                else -> col(0, line(), *list.map { e ->
+                    val stack = if (!art) null else FrameLayout(a).apply {
+                        val tw = th * 2 / 3
+                        e.covers.forEachIndexed { i, (id, v) -> addView(CoverView(a, Book(id, e.name, emptyList(), null, null, 0, "", 0, v, null), tw, m.px(2)).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+                            FrameLayout.LayoutParams(tw, th).apply { leftMargin = i * tw * 46 / 100 }) }
+                        size(if (kind == "Series") tw + tw * 92 / 100 else tw, th)
+                    }
+                    val lines = e.about.split("\n").filter { it.isNotEmpty() && !(m.small && e.about.contains("\n") && it == e.about.substringBefore("\n")) }
+                    FrameLayout(a).apply {
+                        addView(row(m.s(if (m.narrow) 12 else 16), stack, col(m.s(3), text(e.name, if (m.narrow) 16 else 20, lines = 2, font = Theme.display), *lines.map { text(it, 15) }.toTypedArray()).weight(), icon(R.drawable.ic_next)),
+                            FrameLayout.LayoutParams(MATCH, MATCH))
+                        addView(line(), FrameLayout.LayoutParams(MATCH, m.px(2), Gravity.BOTTOM))
+                        click { a.go(list(a, add, e.shelf)) }
+                        contentDescription = "${e.name}, ${lines.joinToString()}"
+                        size(MATCH, rh)
+                    }
+                }.toTypedArray())
+            }
+            col(0, body.fillH(), pager(if (m.narrow) "${page + 1} of $n" else "Page ${page + 1} of $n", text(if (list == null) "" else "$total in all"), p, page > 0, page < n - 1))
+        }.fillH())
+    }
+}
+
+class BookScreen(a: LauncherActivity, private val b: Book, override val tab: String) : Screen(a) {
+    override fun build(): View = with(k) {
+        val here = Local.file(b.id) != null
+        val p = Local.progress(b) ?: 0f
+        val s = Downloads.state(b.id)
+        val w = min(m.px(min(m.w, m.h) * .36f), m.px(m.h * .22f))
+        val main: View = when {
+            here -> button(if (p > 0.005f) "Resume reading" else "Start reading", h = m.s(56), size = 18) { Local.read(a, b) }.size(MATCH, m.s(56))
+            s != null && s.error == null -> col(m.s(8), text(if (s.running) "Downloading, ${percent(s.pct)}" else "Waiting for another download", 16, bold = true), progress(s.pct))
+            b.fileId == 0 -> text("This book has no file KOReader can open.", 16, lines = 3)
+            else -> button(if (s?.error == null) "Download" else "Try the download again", h = m.s(56), size = 18) { Downloads.start(b) }.size(MATCH, m.s(56))
+        }
+        val facts = listOfNotNull(b.series?.let { "Series" to it }, "Status" to note(b), if (b.fileId != 0) "File" to listOf(b.format.uppercase(), size(b.size)).filter { it.isNotEmpty() }.joinToString(", ") else null)
+        col(m.gap, header("Book"),
+            row(m.s(if (m.narrow) 14 else 22), CoverView(a, b, w, m.px(2)), col(m.s(6), text(b.title, if (m.narrow) 24 else 32, lines = 4, font = Theme.display), text(b.authors.joinToString(", ").ifEmpty { b.author }, 17, lines = 2)).weight(), align = Gravity.TOP),
+            col(0, line(), *facts.map { (l, v) -> col(0, row(m.s(12), text(l, 16), text(v, 16, bold = true).weight().apply { gravity = Gravity.END }).size(MATCH, m.s(48)), line(1f)) }.toTypedArray()),
+            s?.error?.let { text(it, 15, lines = 3) }, main,
+            if (here) button("Remove from device", filled = false) { Local.remove(b.id); redraw() }.size(MATCH, m.tap) else null)
+    }
+}
+
+// Search ----------------------------------------------------------------------------------------
+
+class SearchScreen(a: LauncherActivity, private val add: Boolean = false, private var q: String = "") : Screen(a) {
+    override val tab = if (add) "Library" else "Home"
+    private var books: List<Book>? = null
+    private var total = 0
+    private var page = 0
+    private var error: String? = null
+    private var asked = ""
+    private var fresh = true
+
+    override fun open() { if (q.isNotBlank()) search(q) }
+
+    private fun search(s: String) {
+        q = s.trim()
+        a.hideKeyboard()
+        if (q.isEmpty()) return
+        fresh = false
+        Prefs.recent = (listOf(q) + Prefs.recent.filter { !it.equals(q, true) }).take(3)
+        page = 0; books = null; error = null; asked = ""
+        redraw()
+    }
+
+    private fun load(n: Int) {
+        if (q.isEmpty()) return
+        val (path, body) = Shelf("Search", "search", value = q).request(page, n, null, 0)
+        if (path + body == asked) return
+        asked = path + body
+        books = null
+        val mine = asked
+        live(path, body, { if (mine == asked) { // Offline, the saved books can still be searched.
+            val found = Local.all().filter { b -> (b.title + " " + b.authors.joinToString(" ") + " " + (b.series ?: "")).contains(q, true) }
+            if (found.isEmpty()) error = it else { books = found.take(n); total = min(n, found.size) }
+            redraw() } }) { if (mine == asked) { val o = JSONObject(it); total = o.getInt("total"); books = Book.cards(o.getJSONArray("items")) } }
+    }
+
+    override fun build(): View = with(k) {
+        val h = m.s(56)
+        val e = EditText(a).apply {
+            setText(q); hint = if (m.narrow) "Title or author" else "Title, author or series"; contentDescription = "Search your books"
+            background = null; setPadding(0, 0, 0, 0); isSingleLine = true
+            typeface = Theme.sansBold; setTextColor(BLACK); setHintTextColor(0xFF595959.toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, m.text(if (m.narrow) 18 else 21))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setOnEditorActionListener { v, _, _ -> search(v.text.toString()); true }
+        }
+        if (fresh) e.post { e.requestFocus(); (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(e, 0) }
+        val bar = row(m.s(10), iconButton(R.drawable.ic_prev, "Back", size = h) { a.back() },
+            row(m.s(12), icon(R.drawable.ic_search, size = 24), e.weight(1f, MATCH)).apply { background = box(width = 3f); setPadding(m.s(14), 0, m.s(10), 0) }.weight(1f, h))
+        val recents = Prefs.recent
+        val chips = if (recents.isEmpty()) null else col(m.s(9), head("Recent searches"), row(m.s(9), *recents.map { r -> button(r, filled = false) { search(r) } }.toTypedArray()))
+        if (q.isEmpty()) return@with col(m.gap, bar, chips)
+        col(m.gap, bar, Fill(a) { _, fh ->
+            val rh = m.s(if (m.small) 84 else 106)
+            val per = max(1, (fh - m.tap - m.s(16) * 2 - m.gap) / rh)
+            load(per)
+            val n = pages(total, per)
+            val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
+            pager = p
+            val list = books
+            val body: View = when {
+                list == null && error != null -> message(error!!, "Try again") { asked = ""; error = null; redraw() }
+                list == null -> text("Searching", 17)
+                list.isEmpty() -> message("Nothing matches \"$q\".")
+                else -> col(m.s(8), head(if (total == 1) "1 book" else "$total books"), col(0, line(), *list.map { b ->
+                    bookRow(b, rh, listOf(note(b), b.format.uppercase()).filter { it.isNotEmpty() }.joinToString(", "), getButton(b, m.s(if (m.narrow) 104 else 128))) }.toTypedArray()))
+            }
+            col(0, body.fillH(), if (n > 1) pager("${page + 1} of $n", null, p, page > 0, page < n - 1) else null)
+        }.fillH())
+    }
+}
+
+// Adding books ----------------------------------------------------------------------------------
+
+class AddScreen(a: LauncherActivity) : Screen(a) {
+    override val tab = "Library"
+    private var side = 0
+    private class Up(val name: String, val uri: Uri, var state: String)
+    private val ups = ArrayList<Up>()
+
+    override fun build(): View = with(k) {
+        col(m.gap, header("Add books"), segments(if (m.narrow) listOf("Download", "Upload") else listOf("Download from BookOrbit", "Upload from this device"), side) { side = it; redraw() },
+            if (side == 0) get().fillH() else put().fillH())
+    }
+
+    private fun get(): View = with(k) {
+        val find = row(m.s(10), icon(R.drawable.ic_search), text(if (m.small) "Search BookOrbit" else "Search your BookOrbit server", 16)).apply {
+            background = tappable(box()); setPadding(m.s(12), 0, m.s(12), 0); click { a.go(SearchScreen(a, true)) }; contentDescription = "Search your BookOrbit server"; size(MATCH, m.tap) }
+        val busy = Downloads.active()
+        Fill(a) { _, h ->
+            val rh = m.s(if (m.small) 66 else 88)
+            var room = h - m.tap - m.gap
+            val min4 = 4 * m.px(48) + 3 * m.gap
+            val n = if (busy.isEmpty()) 0 else min(busy.size, max(0, (room - min4 - m.gap - m.s(30)) / rh))
+            val list = if (n == 0) null else col(m.s(8), head("Downloading now"), col(0, line(), *busy.take(n).map { bookRow(it.book, rh, it.book.format.uppercase(), getButton(it.book, m.s(if (m.narrow) 104 else 128))) }.toTypedArray()))
+            if (n > 0) room -= n * rh + m.s(32) + m.gap
+            col(m.gap, find, kinds(room, true), list)
+        }
+    }
+
+    private fun put(): View = with(k) {
+        Fill(a) { _, h ->
+            val rh = m.s(72)
+            val shown = ups.takeLast(max(1, (h - m.s(170)) / rh))
+            col(m.gap, text("Send book files from this device to your BookOrbit server.", 16, lines = 3),
+                button("Choose files", icon = R.drawable.ic_plus, h = m.s(56), size = 17) { a.pick("*/*", many = true) { send(it) } }.size(MATCH, m.s(56)),
+                if (shown.isEmpty()) null else col(0, line(), *shown.map { u -> col(0, row(m.s(12), icon(R.drawable.ic_file, size = 30), col(m.s(2), text(u.name, 16, bold = true), text(u.state, 14, lines = 2)).weight()).size(MATCH, rh - m.px(2)), line()) }.toTypedArray()),
+                text("Uploads wait in Book Dock until they are approved.", 14, lines = 2))
+        }
+    }
+
+    private fun send(uris: List<Uri>) {
+        for (u in uris) {
+            val x = Up(a.nameOf(u), u, "Sending")
+            ups.add(x)
+            work({ Api.upload(x.name, a.contentResolver.getType(u) ?: "application/octet-stream") { a.contentResolver.openInputStream(u) ?: throw java.io.IOException("cannot open") } },
+                { x.state = it; redraw() }) { x.state = "Uploaded"; redraw() }
+        }
+        side = 1
+        redraw()
+    }
+}
+
+/** A list from the server with a download button on every row. */
+class AddListScreen(a: LauncherActivity, private val shelf: Shelf) : Screen(a) {
+    override val tab = "Library"
+    private var page = 0
+    private var total = 0
+    private var asked = ""
+    private var error: String? = null
+    private var books: List<Book>? = null
+    private val seed = Random().nextInt(1 shl 30)
+
+    override fun build(): View = with(k) {
+        col(m.gap, header(shelf.name), Fill(a) { _, h ->
+            val rh = m.s(if (m.small) 72 else 96)
+            val per = max(1, (h - m.tap - m.gap - m.px(2)) / rh)
+            val (path, q) = shelf.request(page, per, null, seed)
+            if (path + q != asked) {
+                asked = path + q; books = null; error = null
+                val mine = asked
+                live(path, q, { if (mine == asked) { error = it; redraw() } }) { if (mine == asked) { val o = JSONObject(it); total = o.getInt("total"); books = Book.cards(o.getJSONArray("items")) } }
+            }
+            val n = pages(total, per)
+            val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
+            pager = p
+            val list = books
+            val body: View = when {
+                list == null && error != null -> message(error!!, "Try again") { asked = ""; redraw() }
+                list == null -> text("Loading", 17)
+                list.isEmpty() -> message("This list is empty.")
+                else -> col(0, line(), *list.map { b -> bookRow(b, rh, listOf(b.format.uppercase(), size(b.size)).filter { it.isNotEmpty() }.joinToString(", "), getButton(b, m.s(if (m.narrow) 104 else 128))) }.toTypedArray())
+            }
+            val free = Prefs.shared("books").usableSpace / 1e9
+            col(0, body.fillH(), pager(if (m.narrow) "${page + 1} of $n" else "Page ${page + 1} of $n", text(String.format(Locale.getDefault(), "%.0f GB free", free)), p, page > 0, page < n - 1))
+        }.fillH())
+    }
+}
+
+// Apps ------------------------------------------------------------------------------------------
+
+class AppsScreen(a: LauncherActivity) : Screen(a) {
+    override val tab = "Apps"
+    private class App(val name: String, val icon: android.graphics.drawable.Drawable, val pkg: String, val cls: String)
+    private var apps: List<App>? = null
+    private var page = 0
+
+    override fun open() = work({
+        val pm = a.packageManager
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .filter { it.activityInfo.packageName != a.packageName }
+            .map { App(it.loadLabel(pm).toString(), it.loadIcon(pm), it.activityInfo.packageName, it.activityInfo.name) }
+            .sortedBy { it.name.lowercase() }
+    }) { apps = it; redraw() }
+
+    override fun build(): View = with(k) {
+        col(m.gap, title("Apps").size(MATCH, m.tap).apply { (this as android.widget.TextView).gravity = Gravity.CENTER_VERTICAL }, Fill(a) { w, h ->
+            val list = apps ?: return@Fill text("Loading", 17)
+            val cols = max(3, w / m.s(118))
+            val rh = m.s(112)
+            val rows = max(1, (h - m.tap - m.gap) / rh)
+            val n = pages(list.size, cols * rows)
+            page = page.coerceIn(0, n - 1)
+            val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
+            pager = p
+            col(0, grid(cols, 0, 0, list.drop(page * cols * rows).take(cols * rows).map { x ->
+                col(m.s(8), android.widget.ImageView(a).apply { setImageDrawable(x.icon); if (!Theme.color) colorFilter = Covers.grayPaint.colorFilter
+                    layoutParams = LinearLayout.LayoutParams(m.s(54), m.s(54)).apply { gravity = Gravity.CENTER } },
+                    text(x.name, 14, lines = 2).apply { gravity = Gravity.CENTER }).apply {
+                    gravity = Gravity.CENTER
+                    click { a.launch(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(x.pkg, x.cls)) }
+                    setOnLongClickListener { a.launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${x.pkg}"))); true }
+                    contentDescription = x.name
+                }
+            }, rh).fillH(), if (n > 1) pager("${page + 1} of $n", null, p, page > 0, page < n - 1) else null)
+        }.fillH())
+    }
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Launcher" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:colorAccent">#000000</item>
+        <item name="android:colorControlHighlight">#00000000</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:overScrollMode">never</item>
+        <item name="android:defaultFocusHighlightEnabled" tools:targetApi="26" xmlns:tools="http://schemas.android.com/tools">false</item>
+    </style>
+    <color name="icon_release">#000000</color>
+    <color name="launcher_ground">#1F3A4D</color>
+</resources>
