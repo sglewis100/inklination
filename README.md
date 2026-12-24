@@ -15,8 +15,8 @@ opens in Inklination's own reader, so there is nothing else to install.
 
 It is made for e-ink: high contrast, large buttons, pages instead of scrolling, and no animations.
 
-> **This is an early release.** It has been tested on virtual tablets running Android 14 and Android 11, and has had
-> little use on real e-ink screens. If you try it, please [say how it went](https://github.com/sglewis100/inklination/issues).
+> **This is an early release.** It is used on a Bigme B6 with Android 14, and has had little use on
+> other tablets. If you try it, please [say how it went](https://github.com/sglewis100/inklination/issues).
 
 ## What it does
 
