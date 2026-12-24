@@ -121,6 +121,8 @@ class StatsScreen(a: LauncherActivity) : Screen(a) {
 internal fun Kit.columns(v: List<Int>, names: List<String>, h: Int, color: Int, strong: Int, now: Int): View = object : View(c) {
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = m.text(13) }
     override fun onDraw(g: Canvas) {
+        val bare = Backdrop.behind(this)
+        fun word(t: String, x: Float, y: Float) { if (bare) Backdrop.outline(p, m) { g.drawText(t, x, y, p) }; g.drawText(t, x, y, p) }
         val line = m.text(13) * 1.35f
         val s = (width + m.s(5)).toFloat() / v.size
         val room = height - 2 * line
@@ -131,8 +133,8 @@ internal fun Kit.columns(v: List<Int>, names: List<String>, h: Int, color: Int, 
             val y = line + room - room * x / top
             p.color = if (i == now) strong else color; g.drawRect(l, y, r, line + room, p)
             p.color = BLACK
-            p.typeface = Theme.sansBold; if (x > 0) g.drawText("$x", (l + r) / 2, y - m.s(3), p)
-            p.typeface = Theme.sans; g.drawText(names[i], (l + r) / 2, height - m.s(3).toFloat(), p)
+            p.typeface = Theme.sansBold; if (x > 0) word("$x", (l + r) / 2, y - m.s(3))
+            p.typeface = Theme.sans; word(names[i], (l + r) / 2, height - m.s(3).toFloat())
         }
     }
 }.apply { layoutParams = LinearLayout.LayoutParams(MATCH, h + (m.text(13) * 2.7f).toInt()); contentDescription = names.zip(v).joinToString { "${it.first} ${it.second}" } }

@@ -90,6 +90,8 @@ class Metrics(val wpx: Int, val hpx: Int, density: Float) {
     val pad = px(when { small -> 16; narrow -> 18; big -> 44; w < 600 -> 22; else -> 32 })
     val top = px(when { small -> 12; big -> 38; w < 600 -> 18; else -> 26 })
     val gap = px(if (small) 10f else 16 * max(1f, k))
+    /** The space between a page and the bottom bar. */
+    val foot get() = top - if (rail) 0 else px(4)
     val navH = px(if (small) 56 else 64)
     val railW = px(92 * max(1f, k))
 }
@@ -130,7 +132,19 @@ class Kit(val c: Context, val m: Metrics) {
     }
 
     fun text(s: CharSequence, size: Number = 15, bold: Boolean = false, color: Int = BLACK, lines: Int = 1, font: Typeface? = null): TextView =
-        TextView(c).apply {
+        object : TextView(c) {
+            override fun onDraw(g: Canvas) {
+                val l = layout
+                if (l != null && Backdrop.behind(this)) {
+                    val spare = height - compoundPaddingTop - compoundPaddingBottom - l.height
+                    val y = compoundPaddingTop + when (gravity and Gravity.VERTICAL_GRAVITY_MASK) { Gravity.CENTER_VERTICAL -> spare / 2; Gravity.BOTTOM -> spare; else -> 0 }
+                    g.save(); g.translate(compoundPaddingLeft.toFloat(), y.toFloat())
+                    Backdrop.outline(paint, m) { l.draw(g) }
+                    g.restore()
+                }
+                super.onDraw(g)
+            }
+        }.apply {
             text = s
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, m.text(size))
             typeface = font ?: if (bold) Theme.sansBold else Theme.sans
@@ -172,6 +186,12 @@ class Kit(val c: Context, val m: Metrics) {
         layoutParams = LinearLayout.LayoutParams(WRAP, h)
         contentDescription = label
         click { on() }
+    }
+
+    /** Greys out an icon button. Its box stays solid, so that a backdrop does not show through. */
+    fun View.usable(on: Boolean) {
+        isEnabled = on
+        if (!on) { background = box(stroke = 0xFFA6A6A6.toInt()); (this as ViewGroup).getChildAt(0).alpha = .35f }
     }
 
     fun View.click(on: () -> Unit) { isClickable = true; isFocusable = true; setOnClickListener { on() } }
@@ -232,8 +252,8 @@ class Kit(val c: Context, val m: Metrics) {
 
     fun pager(label: String, left: View?, p: Pager, canPrev: Boolean, canNext: Boolean, h: Int = m.tap): View = row(m.s(10),
         (left ?: Space(c)).weight(), text(label),
-        iconButton(R.drawable.ic_prev, "Previous page", size = h) { p.prev() }.apply { isEnabled = canPrev; alpha = if (canPrev) 1f else .35f },
-        iconButton(R.drawable.ic_next, "Next page", size = h) { p.next() }.apply { isEnabled = canNext; alpha = if (canNext) 1f else .35f })
+        iconButton(R.drawable.ic_prev, "Previous page", size = h) { p.prev() }.apply { usable(canPrev) },
+        iconButton(R.drawable.ic_next, "Next page", size = h) { p.next() }.apply { usable(canNext) })
         .size(MATCH, h)
 
     fun progress(pct: Float, h: Number = 12): View = object : View(c) {

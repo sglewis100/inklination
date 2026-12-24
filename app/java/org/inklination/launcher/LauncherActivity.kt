@@ -24,6 +24,8 @@ import kotlin.math.min
 
 /** One page of the launcher. It is built again from its own fields whenever something changes. */
 abstract class Screen(a: LauncherActivity) {
+    /** The screen fills the space above the bottom bar itself, down to its line. */
+    open val low = false
     var a = a
         internal set
     val k: Kit get() = a.kit
@@ -166,16 +168,9 @@ class LauncherActivity : Activity() {
         val m = kit.m
         val body = s.build()
         val holder = FrameLayout(this)
-        if (s is HomeScreen && Prefs.background != "none") {
-            holder.background = Backdrop.drawable(this, m)
-            val edge = m.pad / 2
-            body.setBackgroundColor(WHITE)
-            body.setPadding(m.pad / 2, m.top / 2, m.pad / 2, m.top / 2)
-            holder.addView(body, FrameLayout.LayoutParams(MATCH, MATCH).apply { setMargins(edge, m.top / 2, edge, m.top / 2) })
-        } else {
-            holder.setPadding(m.pad, m.top, m.pad, m.top - if (m.rail) 0 else m.px(4))
-            holder.addView(body, FrameLayout.LayoutParams(MATCH, MATCH))
-        }
+        if (Prefs.background != "none") { holder.background = Backdrop.drawable(this, m); holder.tag = Backdrop }
+        holder.setPadding(m.pad, m.top, m.pad, if (s.low) 0 else m.foot)
+        holder.addView(body, FrameLayout.LayoutParams(MATCH, MATCH))
         return LinearLayout(this).apply {
             orientation = if (m.rail) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             isFocusableInTouchMode = true
@@ -267,18 +262,47 @@ class LauncherActivity : Activity() {
         catch (e: Exception) { toast("This device does not offer that."); false }
 }
 
-/** The pattern or picture behind the home screen. */
+/** The pattern or picture behind every screen. */
 object Backdrop {
+    private var kept: Pair<String, Bitmap?>? = null
+    /** The chosen picture, kept so that it is not read again for every page. */
+    private fun photo(w: Int): Bitmap? {
+        val f = File(Prefs.dir("pictures"), "background")
+        val key = "${f.lastModified()} $w"
+        return (kept?.takeIf { it.first == key } ?: (key to decode(f, w)).also { kept = it }).second
+    }
+
+    /** Halfway to white, so that a pattern stays behind the words. */
+    private fun pale(c: Int) = Color.rgb((Color.red(c) + 255) / 2, (Color.green(c) + 255) / 2, (Color.blue(c) + 255) / 2)
+
+    /** Whether [v] is drawn straight onto the backdrop, with no box of its own or around it. */
+    fun behind(v: View): Boolean {
+        var x: View? = v
+        while (x != null) { if (x.tag === Backdrop) return true; if (x.background != null) return false; x = x.parent as? View }
+        return false
+    }
+
+    /** Runs [draw] with [p] set to a white outline, which keeps the words drawn next readable on the backdrop. */
+    fun outline(p: Paint, m: Metrics, draw: () -> Unit) {
+        val c = p.color
+        p.color = WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = m.px(5).toFloat(); p.strokeJoin = Paint.Join.ROUND
+        draw()
+        p.color = c; p.style = Paint.Style.FILL; p.strokeWidth = 0f
+    }
+
     fun drawable(a: Activity, m: Metrics, kind: String = Prefs.background): Drawable = object : Drawable() {
-        val photo = if (kind == "image") decode(File(Prefs.dir("pictures"), "background"), m.wpx) else null
+        val photo = if (kind == "image") photo(m.wpx) else null
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun draw(g: Canvas) {
             val b = bounds
             g.drawColor(WHITE)
             when (kind) {
-                "dots" -> { p.color = Theme.time; val s = m.px(14); for (y in b.top + s / 2..b.bottom step s) for (x in b.left + s / 2..b.right step s) g.drawCircle(x.toFloat(), y.toFloat(), m.px(2.5f).toFloat(), p) }
-                "stripes" -> { p.color = Theme.tone(0xFFA9C0A0.toInt()); p.strokeWidth = m.px(4).toFloat(); val h = b.height(); for (x in b.left - h..b.right step m.px(16)) g.drawLine(x.toFloat(), b.bottom.toFloat(), (x + h).toFloat(), b.top.toFloat(), p) }
-                "image" -> if (photo != null) Covers.crop(g, photo, b.width().toFloat(), b.height().toFloat()) else LockArt.scene(g, b.width().toFloat(), b.height().toFloat())
+                "dots" -> { p.color = pale(Theme.time); val s = m.px(18); for (y in b.top + s / 2..b.bottom step s) for (x in b.left + s / 2..b.right step s) g.drawCircle(x.toFloat(), y.toFloat(), m.px(2f).toFloat(), p) }
+                "stripes" -> { p.color = pale(Theme.tone(0xFFA9C0A0.toInt())); p.strokeWidth = m.px(3).toFloat(); val h = b.height(); for (x in b.left - h..b.right step m.px(20)) g.drawLine(x.toFloat(), b.bottom.toFloat(), (x + h).toFloat(), b.top.toFloat(), p) }
+                "image" -> {
+                    if (photo != null) Covers.crop(g, photo, b.width().toFloat(), b.height().toFloat()) else LockArt.scene(g, b.width().toFloat(), b.height().toFloat())
+                    p.color = 0xA6FFFFFF.toInt(); g.drawRect(b, p) // pale enough for black words, however dark the picture
+                }
             }
         }
         override fun setAlpha(alpha: Int) {}

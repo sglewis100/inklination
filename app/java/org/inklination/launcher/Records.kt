@@ -362,8 +362,8 @@ class HomePartsScreen(a: LauncherActivity) : Screen(a) {
             val name = row(m.s(12), mark, text(s.name, 17, bold = on, lines = 2).weight()).apply {
                 click { Sections.save(all.mapIndexed { j, p -> if (j == i) s to !on else p }); redraw() }; contentDescription = s.name + if (on) ", shown" else ", hidden"; weight(1f, m.tap) }
             row(m.s(8), name, if (s.shelf != null && Sections.pinned(s.shelf)) button("Unpin", filled = false, size = 14) { Sections.pin(s.shelf, false); redraw() } else null,
-                iconButton(R.drawable.ic_up, "Move ${s.name} up") { move(i, -1) }.apply { if (i == 0) { isEnabled = false; alpha = .35f } },
-                iconButton(R.drawable.ic_down, "Move ${s.name} down") { move(i, 1) }.apply { if (i == all.size - 1) { isEnabled = false; alpha = .35f } })
+                iconButton(R.drawable.ic_up, "Move ${s.name} up") { move(i, -1) }.apply { usable(i > 0) },
+                iconButton(R.drawable.ic_down, "Move ${s.name} down") { move(i, 1) }.apply { usable(i < all.size - 1) })
         }
         col(m.gap, header(if (m.narrow) "Home" else "Home screen"), text("Sections with nothing in them are left out. To add a series, author, library or collection, open it in the library and tap the pin.", 15, lines = 4),
             flow({ page }, { page = it; redraw() }, rows).fillH())

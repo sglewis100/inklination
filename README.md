@@ -60,8 +60,8 @@ There is a style for color e-ink and one for black and white. Layouts are design
 
 ### Make it yours
 
-Choose the display font or add your own TTF, pick a button color or mix one, and set a pattern or picture as the
-background.
+Choose the display font or add your own TTF, pick a button color or mix one, and put a pattern or picture behind
+every screen.
 
 ![A customized home screen, and the settings](docs/images/custom.png)
 

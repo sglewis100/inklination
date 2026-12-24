@@ -240,7 +240,7 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
 
             val date = SimpleDateFormat(if (m.narrow) "EEE, MMM d" else "EEEE, MMMM d", Locale.getDefault()).format(Date())
             val said = if (offline) "Offline" else if (!Api.signedIn || m.w < 600) null else Prefs.lastSync.takeIf { it.isNotEmpty() }?.let { "Synced $it" }
-            fun turn(icon: Int, name: String, on: Boolean, go: () -> Unit) = iconButton(icon, name) { go() }.apply { isEnabled = on; alpha = if (on) 1f else .35f }
+            fun turn(icon: Int, name: String, on: Boolean, go: () -> Unit) = iconButton(icon, name) { go() }.apply { usable(on) }
             val top = row(m.s(if (m.narrow) 8 else 12), text(date, bold = true).weight(), said?.let { text(it) }, if (n > 1) text("${page + 1} of $n") else null,
                 if (n > 1) turn(R.drawable.ic_up, "Previous page", page > 0) { p.prev() } else null, if (n > 1) turn(R.drawable.ic_down, "Next page", page < n - 1) { p.next() } else null, find).size(MATCH, m.tap)
             val body = if (page == 0) {
@@ -670,6 +670,7 @@ class BookScreen(a: LauncherActivity, private val b: Book, override val tab: Str
 
 class SearchScreen(a: LauncherActivity, private val add: Boolean = false, private var q: String = "") : Screen(a) {
     override val tab = if (add) "Library" else "Home"
+    override val low = true
     private var books: List<Book>? = null
     private var total = 0
     private var page = 0
@@ -722,7 +723,8 @@ class SearchScreen(a: LauncherActivity, private val add: Boolean = false, privat
         col(m.gap, bar, Fill(a) { _, fh ->
             // At least four results, with a lower page bar and shorter rows if that is what it takes.
             val bar = m.tap * 5 / 6
-            val room = fh - bar - (m.text(16) * 1.4f).toInt() - m.s(8) - m.px(2)
+            val top = (m.text(16) * 1.4f).toInt()
+            val room = fh - bar - m.foot - top - m.s(8) - m.px(2)
             val per = max(min(4, max(1, room / m.px(54))), room / m.s(if (m.small) 84 else 106))
             val rh = min(room / per, m.s(118))
             load(per)
@@ -734,10 +736,13 @@ class SearchScreen(a: LauncherActivity, private val add: Boolean = false, privat
                 list == null && error != null -> message(error!!, "Try again") { asked = ""; error = null; redraw() }
                 list == null -> text("Searching", 17)
                 list.isEmpty() -> message("Nothing matches \"$q\".")
-                else -> col(m.s(8), head(if (total == 1) "1 book" else "$total books"), col(0, line(), *list.map { b ->
+                else -> col(m.s(8), head(if (total == 1) "1 book" else "$total books").size(MATCH, top), col(0, line(), *list.map { b ->
                     bookRow(b, rh, listOf(note(b), b.format.uppercase()).filter { it.isNotEmpty() }.joinToString(", "), getButton(b, m.s(if (m.narrow) 104 else 128))) }.toTypedArray()))
             }
-            col(0, body.fillH(), if (n > 1) pager("${page + 1} of $n", null, p, page > 0, page < n - 1, bar) else null)
+            // The page buttons are centered between the line under the last row and the bottom bar.
+            if (n > 1) col(0, body.size(MATCH, top + m.s(8) + m.px(2) + per * rh),
+                row(0, pager("${page + 1} of $n", null, p, page > 0, page < n - 1, bar)).fillH())
+            else col(0, body.fillH())
         }.fillH())
     }
 }
