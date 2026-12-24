@@ -14,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.max
+import kotlin.math.min
 
 object Covers {
     private val pool = Executors.newFixedThreadPool(3)
@@ -81,6 +82,30 @@ object Covers {
     val grayPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
     val plainPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+    /** The average color along one side, so that what is added beside a cover looks like part of it. */
+    private fun side(c: Bitmap, x0: Int, y0: Int, x1: Int, y1: Int): Int {
+        var red = 0; var green = 0; var blue = 0
+        for (i in 0 until 40) { val p = c.getPixel(x0 + (x1 - x0) * i / 39, y0 + (y1 - y0) * i / 39); red += Color.red(p); green += Color.green(p); blue += Color.blue(p) }
+        return Theme.tone(Color.rgb(red / 40, green / 40, blue / 40))
+    }
+
+    /** The whole cover, centered, with any space left at its sides filled in the color of its own edges. */
+    fun whole(g: Canvas, c: Bitmap, w: Float, h: Float, zoom: Float = 1f) {
+        val k = min(w / c.width, h / c.height) / zoom
+        val x = (w - c.width * k) / 2
+        val y = (h - c.height * k) / 2
+        val r = c.width - 1; val b = c.height - 1
+        val p = Paint()
+        if (y > x) {
+            p.color = side(c, 0, 0, r, 0); g.drawRect(0f, 0f, w, h / 2, p)
+            p.color = side(c, 0, b, r, b); g.drawRect(0f, h / 2, w, h, p)
+        } else {
+            p.color = side(c, 0, 0, 0, b); g.drawRect(0f, 0f, w / 2, h, p)
+            p.color = side(c, r, 0, r, b); g.drawRect(w / 2, 0f, w, h, p)
+        }
+        g.drawBitmap(c, null, RectF(x, y, x + c.width * k, y + c.height * k), if (Theme.color) plainPaint else grayPaint)
+    }
+
     fun crop(g: Canvas, bmp: Bitmap, w: Float, h: Float) {
         val s = max(w / bmp.width, h / bmp.height)
         val dx = (w - bmp.width * s) / 2
@@ -99,7 +124,7 @@ class CoverView(c: Context, val book: Book, val w: Int, private val edge: Int) :
     }
     override fun onMeasure(ws: Int, hs: Int) = setMeasuredDimension(w, w * 3 / 2)
     override fun onDraw(g: Canvas) {
-        bmp?.let { Covers.crop(g, it, width.toFloat(), height.toFloat()) } ?: Covers.drawPlain(g, book, width.toFloat(), height.toFloat())
+        bmp?.let { Covers.whole(g, it, width.toFloat(), height.toFloat()) } ?: Covers.drawPlain(g, book, width.toFloat(), height.toFloat())
         val e = edge / 2f
         g.drawRect(e, e, width - e, height - e, line)
     }

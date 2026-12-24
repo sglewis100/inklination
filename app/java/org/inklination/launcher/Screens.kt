@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Space
 import org.json.JSONArray
 import org.json.JSONObject
 import org.koreader.launcher.R
@@ -17,20 +18,26 @@ import java.util.*
 import kotlin.math.max
 import kotlin.math.min
 
-private fun size(bytes: Long) = if (bytes <= 0) "" else if (bytes < 100_000) "${bytes / 1000 + 1} KB" else String.format(Locale.getDefault(), "%.1f MB", bytes / 1e6)
-private fun percent(p: Float) = "${(p * 100).toInt()}%"
-private fun pages(total: Int, per: Int) = max(1, (total + per - 1) / max(1, per))
+internal fun size(bytes: Long) = if (bytes <= 0) "" else if (bytes < 100_000) "${bytes / 1000 + 1} KB" else String.format(Locale.getDefault(), "%.1f MB", bytes / 1e6)
+internal fun percent(p: Float) = "${(p * 100).toInt()}%"
+internal fun pages(total: Int, per: Int) = max(1, (total + per - 1) / max(1, per))
 
-/** Opens a saved book, or its page when it still has to be downloaded. */
-private fun Screen.tap(b: Book) { if (Local.file(b.id) != null) Local.read(a, b) else a.go(BookScreen(a, b, tab)) }
+/**
+ * Opens a saved book. One that is being read but is not on this tablet is downloaded and then opened, unless that is
+ * switched off; any other shows its page first.
+ */
+internal fun Screen.tap(b: Book) {
+    if (Local.file(b.id) != null) return Local.read(a, b)
+    a.go(BookScreen(a, b, tab, get = Prefs.autoGet && !b.finished && (b.progress ?: 0f) > 0.005f))
+}
 
-private fun Screen.note(b: Book): String {
+internal fun Screen.note(b: Book): String {
     val here = Local.file(b.id) != null
     val p = Local.progress(b) ?: 0f
     return when { b.finished -> "Finished"; p > 0.005f -> "Reading, ${percent(p)}"; here -> "On device"; else -> "On server" }
 }
 
-private fun Screen.cover(b: Book, w: Int, caption: Boolean): View {
+internal fun Screen.cover(b: Book, w: Int, caption: Boolean): View {
     val v = CoverView(a, b, w, m.px(2))
     val cell = if (!caption) v else k.col(m.s(2), v, k.gapH(m.s(2)), k.text(b.title, 14, bold = true), k.text(note(b), 13))
     with(k) { cell.click { tap(b) } }
@@ -39,7 +46,7 @@ private fun Screen.cover(b: Book, w: Int, caption: Boolean): View {
     return cell
 }
 
-private fun Screen.bookRow(b: Book, h: Int, extra: String, action: View?): View {
+internal fun Screen.bookRow(b: Book, h: Int, extra: String, action: View?): View {
     val th = h - m.s(18)
     val r = k.row(m.s(if (m.narrow) 10 else 14), CoverView(a, b, th * 2 / 3, m.px(2)),
         with(k) { col(m.s(2), text(b.title, if (m.narrow) 16 else 19, font = Theme.display), text(b.author, 15), if (m.small) null else text(extra, 14)).weight() }, action)
@@ -52,63 +59,244 @@ private fun Screen.bookRow(b: Book, h: Int, extra: String, action: View?): View 
     } }
 }
 
-private fun Screen.header(title: String, right: View? = null): View = with(k) {
+internal fun Screen.header(title: String, right: View? = null): View = with(k) {
     row(m.s(12), iconButton(R.drawable.ic_prev, "Back") { a.back() }, title(title).weight(), right).size(MATCH, m.tap)
 }
 
-private fun Screen.message(s: String, action: String? = null, on: () -> Unit = {}): View = with(k) {
+internal fun Screen.message(s: String, action: String? = null, on: () -> Unit = {}): View = with(k) {
     col(m.gap, text(s, 17, lines = 6), action?.let { button(it, h = m.s(56), size = 17) { on() } })
 }
 
-private fun Screen.getButton(b: Book, w: Int): View {
+internal fun Screen.getButton(b: Book, w: Int): View {
     val s = Downloads.state(b.id)
     return with(k) {
         when {
             Local.file(b.id) != null -> button("Read") { Local.read(a, b) }.size(w, m.tap)
             s != null && s.error == null -> col(m.s(6), text(if (s.running) "Getting ${percent(s.pct)}" else "Queued", 14, bold = true), progress(s.pct)).size(w, WRAP)
             b.fileId == 0 -> text("No readable file", 14, lines = 2).size(w, WRAP)
-            else -> button(if (s?.error != null) "Try again" else "Download", filled = false) { Downloads.start(b) }.size(w, m.tap)
+            else -> button(if (s?.error != null) "Try again" else "Download", filled = false) { Downloads.start(a, b) }.size(w, m.tap)
         }
     }
 }
 
 // Home ------------------------------------------------------------------------------------------
 
+/** One part of the home screen after the current book. Its key is what settings remember. */
+class Section(val key: String, val name: String, val path: String? = null, val body: JSONObject? = null, val shelf: Shelf? = null)
+
+object Sections {
+    /** Highlights are asked for in this number; the home screen shows as many as fit. */
+    const val QUOTES = "/annotations?page=1&pageSize=6&sortBy=createdAt&sortDir=desc"
+    const val ME = "/auth/me"
+    private fun scroller(type: String, n: Int) = "/dashboard/scrollers/$type?limit=$n"
+    private val fixed = listOf(
+        Section("up", "Up next"),
+        Section("stats", "Your reading"),
+        Section("continue", "Continue reading", scroller("continue-reading", 12)),
+        Section("added", "Recently added", scroller("recently-added", 12)),
+        Section("want", "Want to read", scroller("want-to-read", 12)),
+        Section("series", "Up next in series", scroller("up-next-in-series", 12)),
+        Section("discover", "Discover unread", scroller("random", 12)),
+        Section("quotes", "From your highlights", QUOTES))
+
+    private fun pins(): List<Shelf> = JSONArray(Prefs.pins).objects().map { Shelf(it.getString("name"), it.getString("kind"), it.getInt("id"), it.getString("value")) }
+    private fun same(x: Shelf, y: Shelf) = x.kind == y.kind && x.id == y.id && x.value == y.value
+    fun pinned(s: Shelf) = pins().any { same(it, s) }
+    fun pin(s: Shelf, on: Boolean) {
+        val now = pins().filter { !same(it, s) } + if (on) listOf(s) else emptyList()
+        Prefs.pins = JSONArray(now.map { JSONObject().put("name", it.name).put("kind", it.kind).put("id", it.id).put("value", it.value) }).toString()
+    }
+
+    /** Collections and SmartScopes shown on the person's home page in BookOrbit itself. */
+    private fun fromServer(): List<Shelf> = try {
+        val all = Api.cached(ME)?.let { JSONObject(it) }?.optJSONObject("settings")?.optJSONObject("dashboardShelfConfig")?.optJSONArray("scrollers")?.objects() ?: emptyList()
+        all.filter { it.optBoolean("enabled") }.sortedBy { it.optInt("order") }.mapNotNull {
+            when (it.optString("type")) {
+                "collection" -> Shelf(it.optString("label", "Collection"), "collection", it.getInt("collectionId"))
+                "smart-scope" -> Shelf(it.optString("label", "SmartScope"), "scope", it.getInt("smartScopeId"))
+                else -> null
+            }
+        }
+    } catch (e: org.json.JSONException) { emptyList() }
+
+    /** Every section in the chosen order, and whether it is shown. New ones come last and are shown. */
+    fun all(): List<Pair<Section, Boolean>> {
+        val shelves = pins().let { p -> p + fromServer().filter { s -> p.none { same(it, s) } } }
+        val every = fixed + shelves.map { val (path, q) = it.request(0, 12, null, 0); Section("${it.kind}:${it.id}:${it.value}", it.name, path, q, it) }
+        val told = Prefs.home.split("\n").filter { it.isNotEmpty() }
+        val known = told.mapNotNull { t -> every.firstOrNull { it.key == t.removePrefix("-") }?.let { it to !t.startsWith("-") } }
+        return known + every.filter { s -> known.none { it.first.key == s.key } }.map { it to true }
+    }
+    fun save(l: List<Pair<Section, Boolean>>) { Prefs.home = l.joinToString("\n") { (s, on) -> if (on) s.key else "-" + s.key } }
+}
+
+/** A passage marked in a book, with the note written beside it. */
+class Quote(o: JSONObject) {
+    private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k).trim()
+    val bookId = o.optInt("bookId")
+    val text = o.str("text")
+    val note = o.str("note")
+    val book = o.str("bookTitle").ifEmpty { "Untitled" }
+    val author = o.str("author")
+    val chapter = o.str("chapterTitle")
+    val day = Days.said(o.str("highlightedAt").ifEmpty { o.str("createdAt") })
+    companion object { fun list(s: String) = JSONObject(s).getJSONArray("items").objects().map { Quote(it) }.filter { it.text.isNotEmpty() || it.note.isNotEmpty() } }
+}
+
+internal fun Screen.quote(q: Quote, lines: Int): View = with(k) {
+    val words = col(m.s(4), if (q.text.isEmpty()) null else text("\u201C${q.text.trim('"', '\u201C', '\u201D')}\u201D", 17, lines = lines, font = Theme.reading),
+        if (q.note.isEmpty()) null else text("Note: ${q.note}", 15, bold = true, lines = 2), text(listOf(q.book, q.author).filter { it.isNotEmpty() }.joinToString(", "), 14))
+    row(m.s(12), View(a).apply { setBackgroundColor(Theme.booksDark); layoutParams = LinearLayout.LayoutParams(m.px(4), MATCH) }, words.weight()).apply {
+        click { a.go(QuoteScreen(a, q, tab)) }; contentDescription = "${q.text} ${q.book}" }
+}
+
 class HomeScreen(a: LauncherActivity) : Screen(a) {
-    private var reading = emptyList<Book>()
-    private var next = emptyList<Book>()
-    private var added = emptyList<Book>()
+    private val shelves = HashMap<String, List<Book>>()
+    private var quotes = emptyList<Quote>()
     private var stats: ReadingStats? = null
     private var year: Int? = null
-    private var offline = false
+    var offline = false
+        private set
+    private var page = 0
+    private val reading get() = shelves["continue"] ?: emptyList()
+
+    /** Fills the screen from the last answers. */
+    private fun recall() {
+        fun <T> saved(path: String, body: JSONObject? = null, use: (String) -> T) { try { Api.cached(path, body)?.let { use(it) } } catch (e: org.json.JSONException) { } }
+        for ((s, _) in Sections.all()) if (s.path != null) saved(s.path, s.body) {
+            if (s.key == "quotes") quotes = Quote.list(it) else shelves[s.key] = Book.cards(JSONObject(it).let { o -> o.optJSONArray("books") ?: o.getJSONArray("items") }) }
+        saved(ReadingStats.PATH) { stats = ReadingStats(it) }
+        saved(FinishedBooks.path()) { year = FinishedBooks(it).year.sum() }
+    }
 
     override fun open() {
         if (!Api.signedIn) return
+        val lost = offline
         offline = false
-        val lost = { _: String -> if (!offline) { offline = true; redraw() } }
-        fun shelf(type: String, n: Int, use: (List<Book>) -> Unit) = live("/dashboard/scrollers/$type?limit=$n", null, lost) { use(Book.cards(JSONObject(it).getJSONArray("books"))) }
-        shelf("continue-reading", 8) { reading = it }
-        shelf("up-next-in-series", 12) { next = it }
-        shelf("recently-added", 12) { added = it }
-        live(ReadingStats.PATH, null, lost) { stats = ReadingStats(it); LockArt.update(a) }
-        live(FinishedBooks.path(), null, lost) { year = FinishedBooks(it).year.sum() }
+        recall()
+        // Everything is asked for first and drawn once, so that the panel does not flash for each answer.
+        work({
+            var changed = false
+            fun ask(path: String, body: JSONObject? = null) {
+                val old = Api.cached(path, body)
+                try { if (Api.fetch(path, body) != old) changed = true }
+                // An older server, or an account without a permission, only goes without that one section.
+                catch (e: ApiError) { if (e.code !in listOf(400, 403, 404)) throw e }
+            }
+            ask(Sections.ME)
+            for ((s, on) in Sections.all()) if (s.path != null && (on || s.key == "continue" || s.key == "series")) {
+                if (s.key == "discover") { val day = Days.key(Days.today()); if (Prefs.dealt == day && Api.cached(s.path) != null) continue; Prefs.dealt = day }
+                ask(s.path, s.body)
+            }
+            ask(ReadingStats.PATH)
+            ask(FinishedBooks.path())
+            Prefs.lastSync = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date())
+            changed
+        }, { offline = true; redraw() }) { if (it || lost) { recall(); redraw(); LockArt.update(a) } }
+    }
+
+    private fun up(now: Book): List<Book> =
+        (reading.filter { it.id != now.id } + (shelves["series"] ?: emptyList()) + Local.all().filter { it.id != now.id && !it.finished }).distinctBy { it.id }
+
+    /** What a section would show now, or null when there is nothing in it. */
+    private fun fill(s: Section, now: Book?): ((Int, Int) -> View)? {
+        if (s.key == "stats") return if (stats == null) null else { _, h -> yours(h) }
+        if (s.key == "quotes") return if (quotes.isEmpty()) null else { _, h -> passages(h) }
+        val list = if (s.key == "up") (if (now == null) emptyList() else up(now)) else (shelves[s.key] ?: emptyList()).filter { it.id != now?.id }
+        return if (list.isEmpty()) null else { w, h -> covers(s, list, w, h) }
     }
 
     override fun build(): View = with(k) {
-        val left = SimpleDateFormat(if (m.narrow) "EEE, MMM d" else "EEEE, MMMM d", Locale.getDefault()).format(Date())
-        val said = if (!Api.signedIn || m.small && !offline) null else if (offline) "Offline" else Prefs.lastSync.takeIf { it.isNotEmpty() }?.let { "Synced $it" }
-        val top = row(m.s(14), text(left, bold = true).weight(), said?.let { text(it) },
-            iconButton(R.drawable.ic_search, "Search") { a.go(SearchScreen(a)) }).size(MATCH, m.tap)
         val last = Local.book(Prefs.lastOpened)?.takeIf { b -> !b.finished && reading.none { it.id == b.id } }
-        val now = last ?: reading.firstOrNull() ?: Local.all().firstOrNull()
-        if (!Api.signedIn && now == null) return@with col(m.gap, top, title("Welcome to Inklination", lines = 2),
+        val now = last ?: reading.firstOrNull() ?: Local.all().firstOrNull { !it.finished } ?: Local.all().firstOrNull()
+        val find = iconButton(R.drawable.ic_search, "Search") { a.go(SearchScreen(a)) }
+        if (!Api.signedIn && now == null) return@with col(m.gap, row(0, Space(a).weight(), find).size(MATCH, m.tap), title("Welcome to Inklination", lines = 2),
             message("Connect to your BookOrbit server to see your library here.", "Connect to a server") { a.go(ServerScreen(a)) })
-        if (now == null) return@with col(m.gap, top, title("Nothing open yet"), message(if (offline) "The server could not be reached, and no books are saved on this device." else "Pick something from your library to start reading.",
-            "Open library") { a.go(LibraryScreen(a, Shelf("All Books")), clear = true) })
 
-        val sideways = m.wpx > m.hpx
-        val out = if (Api.signedIn) null else message("You are signed out of BookOrbit. Books on this device still open.", "Sign in") { a.go(ServerScreen(a)) }
-        col(m.gap, top, hero(now), out, figures(), Fill(a) { w, h -> shelves(w, h, now) }.fillH()).also { if (sideways) it.setPadding(0, 0, 0, 0) }
+        val parts = Sections.all().filter { it.second }.mapNotNull { (s, _) -> fill(s, now)?.let { s to it } }
+        Fill(a) { w, h ->
+            val room = h - m.tap - m.gap
+            val head = m.s(16) * 3 / 2 + m.s(9)
+            val sideways = m.wpx > m.hpx
+            // The first page: the current book, today's figures, and as many shelves of covers as still fit.
+            val start: LinearLayout = when {
+                now != null -> col(m.gap, hero(now), if (Api.signedIn) null else message("You are signed out of BookOrbit. Books on this device still open.", "Sign in") { a.go(ServerScreen(a)) }, figures())
+                parts.isEmpty() -> col(m.gap, title("Nothing open yet"), message(if (offline) "The server could not be reached, and no books are saved on this device." else "Pick something from your library to start reading.",
+                    "Open library") { a.go(LibraryScreen(a, Shelf("All Books")), clear = true) })
+                else -> col(m.gap, title("Nothing open yet"))
+            }
+            start.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val left = room - start.measuredHeight - m.gap
+            val fits = when { left < head + m.px(96) -> 0; else -> max(1, (left + m.gap) / (head + m.px(150) + m.gap)) }
+            val first = parts.filter { it.first.key != "stats" && it.first.key != "quotes" }.take(fits)
+            val rest = parts - first.toSet()
+            // The pages after it: equal slots, tall enough for four covers across with their titles.
+            val cover = ((w - 3 * m.s(12)) / 4).coerceAtMost(m.px(150)) * 3 / 2
+            val slots = max(1, (room + m.gap) / (head + min(cover, m.px(210)) + m.gap))
+            val n = 1 + (rest.size + slots - 1) / slots
+            page = page.coerceIn(0, n - 1)
+            val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
+            pager = if (n > 1) p else null
+
+            val date = SimpleDateFormat(if (m.narrow) "EEE, MMM d" else "EEEE, MMMM d", Locale.getDefault()).format(Date())
+            val said = if (offline) "Offline" else if (!Api.signedIn || m.w < 600) null else Prefs.lastSync.takeIf { it.isNotEmpty() }?.let { "Synced $it" }
+            fun turn(icon: Int, name: String, on: Boolean, go: () -> Unit) = iconButton(icon, name) { go() }.apply { isEnabled = on; alpha = if (on) 1f else .35f }
+            val top = row(m.s(if (m.narrow) 8 else 12), text(date, bold = true).weight(), said?.let { text(it) }, if (n > 1) text("${page + 1} of $n") else null,
+                if (n > 1) turn(R.drawable.ic_up, "Previous page", page > 0) { p.prev() } else null, if (n > 1) turn(R.drawable.ic_down, "Next page", page < n - 1) { p.next() } else null, find).size(MATCH, m.tap)
+            val body = if (page == 0) {
+                val each = if (first.isEmpty()) 0 else (left - m.gap * (first.size - 1)) / first.size
+                col(m.gap, start, *first.map { (_, make) -> make(w, each).size(MATCH, each) }.toTypedArray())
+            } else {
+                val each = (room - m.gap * (slots - 1)) / slots
+                col(m.gap, *rest.drop((page - 1) * slots).take(slots).map { (_, make) -> make(w, each).size(MATCH, each) }.toTypedArray())
+            }
+            col(m.gap, top, body.fillH()).also { if (sideways) it.setPadding(0, 0, 0, 0) }
+        }
+    }
+
+    /** A heading that opens the whole list when there is one. */
+    private fun heading(s: Section, open: (() -> Unit)?): View = with(k) {
+        if (open == null) head(s.name) else row(m.s(4), head(s.name), icon(R.drawable.ic_next, size = 16)).apply { click(open); contentDescription = "${s.name}, show all" }
+    }
+
+    private fun covers(s: Section, list: List<Book>, w: Int, h: Int): View = with(k) {
+        val gap = m.s(12)
+        val room = h - m.s(16) * 3 / 2 - m.s(9)
+        val words = (m.text(14) + m.text(13)).toInt() * 14 / 10 + m.s(10)
+        var n = 4
+        var cw = min(room * 2 / 3, (w - (n - 1) * gap) / n)
+        while (n < list.size && (n + 1) * cw + n * gap <= w) n++
+        if (n * cw + (n - 1) * gap > w) cw = (w - (n - 1) * gap) / n
+        val named = cw * 3 / 2 + words <= room && cw >= m.px(74)
+        val shown = list.take(n)
+        val spread = if (shown.size == n && n > 1) (w - n * cw) / (n - 1) else gap
+        val open = when {
+            s.shelf != null -> { -> a.go(LibraryScreen(a, s.shelf), clear = false) }
+            s.key == "added" -> { -> a.go(LibraryScreen(a, Shelf("Recent Books", "recent"))) }
+            else -> null
+        }
+        col(m.s(9), heading(s, open), row(spread, *shown.map { cover(it, cw, named).size(cw, WRAP) }.toTypedArray(), align = Gravity.TOP))
+    }
+
+    /** The last seven days beside the month's and year's figures. */
+    private fun yours(h: Int): View = with(k) {
+        val s = stats!!
+        val today = Days.today().get(Calendar.DAY_OF_MONTH)
+        val month = s.lastDays(today).map { it.second }
+        val week = s.lastDays(7)
+        fun fig(n: String, l: String) = col(m.s(2), text(n, if (m.small) 20 else 24, font = Theme.display), text(l, 14))
+        val figs = grid(2, m.s(10), m.s(12), listOf(fig(Days.short(week.sumOf { it.second }), "this week"), fig(Days.short(month.sum()), "this month"),
+            fig("${month.count { it > 0 }}", "days read"), fig(year?.toString() ?: "0", "finished")))
+        val room = h - m.s(16) * 3 / 2 - m.s(9) - (m.text(13) * 2.7f).toInt()
+        val chart = columns(week.map { (it.second + 30) / 60 }, week.map { it.first }, min(room, m.s(130)), Theme.time, Theme.timeDark, 6)
+        col(m.s(9), heading(Section("stats", "Your reading")) { a.go(StatsScreen(a), clear = true) }, row(m.s(20), chart.weight(1.15f, chart.layoutParams.height), figs.weight(), align = Gravity.TOP))
+    }
+
+    private fun passages(h: Int): View = with(k) {
+        val room = h - m.s(16) * 3 / 2 - m.s(9)
+        val lines = if (m.narrow) 3 else 2
+        val each = (m.text(17) * 1.4f * lines + m.text(14) * 1.5f).toInt() + m.s(16)
+        col(m.s(9), heading(Section("quotes", "From your highlights")) { a.go(NotebookScreen(a)) }, *quotes.take(max(1, room / each)).map { quote(it, lines) }.toTypedArray())
     }
 
     private fun hero(b: Book): View = with(k) {
@@ -121,7 +309,7 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
         val go = when {
             here -> button(if (p > 0.005f) "Resume reading" else "Start reading", h = m.s(56), size = 18) { Local.read(a, b) }
             s != null && s.error == null -> button("Downloading", filled = false, h = m.s(56), size = 18) { a.go(AddScreen(a)) }
-            else -> button("Download to read", h = m.s(56), size = 18) { a.go(BookScreen(a, b, "Home")) }
+            else -> button(if (!Prefs.autoGet) "Download to read" else if (p > 0.005f) "Resume reading" else "Start reading", h = m.s(56), size = 18) { a.go(BookScreen(a, b, "Home", get = Prefs.autoGet)) }
         }.size(MATCH, m.s(56))
         val info = col(m.s(4), text(b.title, size, lines = if (m.small) 2 else 3, font = Theme.display), text(b.author, 17), b.series?.let { text(it, 15) }, spring(),
             text(percent(p) + " read", 15, bold = true), k.gapH(m.s(3)), progress(p), if (m.narrow) null else k.gapH(m.s(10)), if (m.narrow) null else go)
@@ -143,26 +331,6 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
         with(k) { r.click { a.go(StatsScreen(a), clear = true) } }
         r.contentDescription = "Reading statistics"
         col(0, line(), r, line())
-    }
-
-    private fun shelves(w: Int, h: Int, now: Book): View = with(k) {
-        val local = Local.all().filter { it.id != now.id && !it.finished }
-        val up = (reading.filter { it.id != now.id } + next + local).distinctBy { it.id }
-        val lists = listOf("Up next" to up, "Recently added" to added.filter { it.id != now.id }).filter { it.second.isNotEmpty() }
-        val head = m.s(16) * 3 / 2 + m.s(9)
-        val rows = min(lists.size, max(1, (h + m.gap) / (head + m.px(150) + m.gap)))
-        val room = (h - m.gap * (rows - 1)) / max(1, rows) - head
-        if (room < m.px(66)) return@with View(a)
-        col(m.gap, *lists.take(rows).map { (name, list) ->
-            val gap = m.s(12)
-            var n = 4
-            var cw = min(room * 2 / 3, (w - (n - 1) * gap) / n)
-            while (n < list.size && (n + 1) * cw + n * gap <= w) n++
-            if (n * cw + (n - 1) * gap > w) cw = (w - (n - 1) * gap) / n
-            val shown = list.take(n)
-            val spread = if (shown.size == n && n > 1) (w - n * cw) / (n - 1) else gap
-            col(m.s(9), head(name), row(spread, *shown.map { cover(it, cw, false) }.toTypedArray()))
-        }.toTypedArray())
     }
 }
 
@@ -215,12 +383,16 @@ class LibraryScreen(a: LauncherActivity, val shelf: Shelf, private var filter: I
     private fun turn(d: Int) { val p = page + d; if (per > 0 && p in 0 until pages(total, per)) { page = p; redraw() } }
 
     override fun build(): View = with(k) {
+        val canPin = shelf.kind !in listOf("all", "recent", "random")
+        val pinned = canPin && Sections.pinned(shelf)
         val name = row(m.s(8), title(shelf.name, if (shelf.name.length > 10) 27 else 34).apply { layoutParams = LinearLayout.LayoutParams(WRAP, WRAP) }, icon(R.drawable.ic_down, size = 24)).apply {
             click { a.go(BrowseScreen(a, false)) }; contentDescription = "${shelf.name}. Browse by something else" }
         val top = row(m.s(8), name.weight(), iconButton(R.drawable.ic_search, "Search") { a.go(SearchScreen(a)) },
-            if (m.narrow) iconButton(R.drawable.ic_plus, "Add books", filled = true) { a.go(AddScreen(a)) } else button("Add books", icon = R.drawable.ic_plus) { a.go(AddScreen(a)) }).size(MATCH, m.tap)
+            if (canPin) iconButton(R.drawable.ic_pin, if (pinned) "Remove from home" else "Pin to home", filled = pinned) {
+                Sections.pin(shelf, !pinned); a.toast(if (pinned) "No longer pinned to home." else "Pinned to home."); redraw() }
+            else if (m.narrow) iconButton(R.drawable.ic_plus, "Add books", filled = true) { a.go(AddScreen(a)) } else button("Add books", icon = R.drawable.ic_plus) { a.go(AddScreen(a)) }).size(MATCH, m.tap)
         // The title may be long; it gives way before the buttons do.
-        (name.getChildAt(0) as android.widget.TextView).maxWidth = m.wpx - 2 * m.pad - (if (m.rail) m.railW else 0) - 2 * m.tap - m.s(if (m.narrow) 60 else 170)
+        (name.getChildAt(0) as android.widget.TextView).maxWidth = m.wpx - 2 * m.pad - (if (m.rail) m.railW else 0) - 2 * m.tap - m.s(if (m.narrow || canPin) 60 else 170)
         col(m.gap, top, segments(listOf("All", "On device", "Unread", "Finished"), filter, if (m.narrow) 13 else 15) { filter = it; page = 0; asked = ""; redraw() },
             Fill(a) { w, h -> grid(w, h) }.fillH())
     }
@@ -275,10 +447,18 @@ private val KINDS = listOf(
     Kind("Collections", R.drawable.ic_coll, "Hand picked") { a, add -> GroupScreen(a, "Collections", add) },
     Kind("SmartScopes", R.drawable.ic_scope, "Saved filters") { a, add -> GroupScreen(a, "SmartScopes", add) })
 
+/** Places in the library that are not lists of books to download. */
+private val MORE = listOf(
+    Kind("History", R.drawable.ic_history, "What you have read") { a, _ -> HistoryScreen(a) },
+    Kind("Notebook", R.drawable.ic_note, "Highlights and notes") { a, _ -> NotebookScreen(a) },
+    Kind("Requests", R.drawable.ic_request, "Ask for a book") { a, _ -> RequestsScreen(a) })
+
 private fun Screen.kinds(h: Int, add: Boolean): View = with(k) {
-    val g = m.gap
-    val cell = min((h - 3 * g) / 4, m.s(150))
-    grid(2, g, g, KINDS.map { x ->
+    val all = if (add) KINDS else KINDS + MORE
+    val rows = (all.size + 1) / 2
+    val g = if (add) m.gap else m.gap * 3 / 4
+    val cell = min((h - (rows - 1) * g) / rows, m.s(150))
+    grid(2, g, g, all.map { x ->
         row(m.s(if (m.narrow) 9 else 14), icon(x.icon, size = if (m.narrow) 24 else 32),
             col(m.s(3), text(x.name, if (m.narrow) 15 else 18, bold = true, lines = if (m.small) 2 else 1), if (cell > m.px(58)) text(x.about, 14) else null).weight()).apply {
             background = tappable(box()); setPadding(m.s(if (m.narrow) 10 else 16), 0, m.s(8), 0)
@@ -411,25 +591,79 @@ class GroupScreen(a: LauncherActivity, private val kind: String, private val add
     }
 }
 
-class BookScreen(a: LauncherActivity, private val b: Book, override val tab: String) : Screen(a) {
+/** One book. With [get] it is downloaded at once; it then opens by itself if this page is still showing. */
+class BookScreen(a: LauncherActivity, private val b: Book, override val tab: String, private val get: Boolean = false) : Screen(a) {
+    private class Rating(val from: String, val stars: Double, val count: Int)
+    private var ratings = emptyList<Rating>()
+    private var about = ""
+    private var extra = emptyList<Pair<String, String>>()
+    private var page = 0
+    private var opening = false
+
+    override fun open() {
+        if (get && b.fileId != 0 && Local.file(b.id) == null) fetch()
+        if (Api.signedIn) live("/books/${b.id}") { s ->
+            val o = JSONObject(s)
+            fun str(k: String) = if (o.isNull(k)) "" else o.optString(k)
+            ratings = (o.optJSONArray("communityRatings")?.objects() ?: emptyList()).filter { it.optDouble("rating", 0.0) > 0 }
+                .map { Rating(source(it.optString("provider")), it.getDouble("rating"), it.optInt("ratingCount")) }.sortedByDescending { it.count }
+            about = android.text.Html.fromHtml(str("description"), android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim()
+            extra = listOf("Pages" to str("pageCount"), "Published" to str("publishedYear")).filter { it.second.isNotEmpty() && it.second != "0" }
+        }
+    }
+
+    private fun source(key: String) = mapOf("goodreads" to "Goodreads", "google" to "Google Books", "amazon" to "Amazon", "hardcover" to "Hardcover", "openLibrary" to "Open Library",
+        "itunes" to "Apple Books", "audible" to "Audible", "kobo" to "Kobo", "ranobedb" to "RanobeDB")[key] ?: key.replaceFirstChar { it.uppercase() }
+
+    private fun fetch() { opening = Prefs.autoGet; Downloads.start(a, b) }
+    /** Called when a download changes. */
+    fun arrived() { if (opening && Local.file(b.id) != null) { opening = false; Local.read(a, b) } }
+
     override fun build(): View = with(k) {
         val here = Local.file(b.id) != null
         val p = Local.progress(b) ?: 0f
         val s = Downloads.state(b.id)
         val w = min(m.px(min(m.w, m.h) * .36f), m.px(m.h * .22f))
+        val read = if (p > 0.005f) "Resume reading" else "Start reading"
         val main: View = when {
-            here -> button(if (p > 0.005f) "Resume reading" else "Start reading", h = m.s(56), size = 18) { Local.read(a, b) }.size(MATCH, m.s(56))
-            s != null && s.error == null -> col(m.s(8), text(if (s.running) "Downloading, ${percent(s.pct)}" else "Waiting for another download", 16, bold = true), progress(s.pct))
+            here -> button(read, h = m.s(56), size = 18) { Local.read(a, b) }.size(MATCH, m.s(56))
+            s != null && s.error == null -> col(m.s(8), text(if (s.running) "Downloading, ${percent(s.pct)}" else "Waiting for another download", 16, bold = true), progress(s.pct),
+                if (opening) text("It opens when it is ready.", 14) else null)
             b.fileId == 0 -> text("This book has no file KOReader can open.", 16, lines = 3)
-            else -> button(if (s?.error == null) "Download" else "Try the download again", h = m.s(56), size = 18) { Downloads.start(b) }.size(MATCH, m.s(56))
+            else -> button(if (s?.error != null) "Try the download again" else if (Prefs.autoGet) read else "Download", h = m.s(56), size = 18) { fetch(); redraw() }.size(MATCH, m.s(56))
         }
-        val facts = listOfNotNull(b.series?.let { "Series" to it }, "Status" to note(b), if (b.fileId != 0) "File" to listOf(b.format.uppercase(), size(b.size)).filter { it.isNotEmpty() }.joinToString(", ") else null)
-        col(m.gap, header("Book"),
-            row(m.s(if (m.narrow) 14 else 22), CoverView(a, b, w, m.px(2)), col(m.s(6), text(b.title, if (m.narrow) 24 else 32, lines = 4, font = Theme.display), text(b.authors.joinToString(", ").ifEmpty { b.author }, 17, lines = 2)).weight(), align = Gravity.TOP),
-            col(0, line(), *facts.map { (l, v) -> col(0, row(m.s(12), text(l, 16), text(v, 16, bold = true).weight().apply { gravity = Gravity.END }).size(MATCH, m.s(48)), line(1f)) }.toTypedArray()),
-            s?.error?.let { text(it, 15, lines = 3) }, main,
-            if (here) button("Remove from device", filled = false) { Local.remove(b.id); redraw() }.size(MATCH, m.tap) else null)
+        val facts = listOfNotNull(b.series?.let { "Series" to it }, "Status" to note(b), if (b.fileId != 0) "File" to listOf(b.format.uppercase(), size(b.size)).filter { it.isNotEmpty() }.joinToString(", ") else null) + extra
+        val top = col(m.gap, row(m.s(if (m.narrow) 14 else 22), CoverView(a, b, w, m.px(2)), col(m.s(6), text(b.title, if (m.narrow) 24 else 32, lines = 4, font = Theme.display), text(b.authors.joinToString(", ").ifEmpty { b.author }, 17, lines = 2)).weight(), align = Gravity.TOP),
+            s?.error?.let { text(it, 15, bold = true, lines = 3) }, main)
+        val stars = if (ratings.isEmpty()) null else col(m.s(10), head("Community ratings"), grid(if (m.narrow) 2 else 3, m.s(10), m.s(10), ratings.take(if (m.narrow) 4 else 6).map { r ->
+            col(m.s(5), text(r.from, 14, bold = true), row(m.s(8), text(String.format(Locale.getDefault(), "%.2f", r.stars), 24, font = Theme.display), stars(r.stars)),
+                text(if (r.count == 1) "1 rating" else if (r.count > 0) String.format(Locale.getDefault(), "%,d ratings", r.count) else "out of 5", 13)).apply {
+                background = box(); val e = m.s(10); setPadding(e, e, e, e); contentDescription = "${r.from}: ${r.stars} out of 5, ${r.count} ratings" } }))
+        val list = col(0, line(), *facts.map { (l, v) -> col(0, row(m.s(12), text(l, 16), text(v, 16, bold = true).weight().apply { gravity = Gravity.END }).size(MATCH, m.s(44)), line(1f)) }.toTypedArray())
+        val words = if (about.isEmpty()) null else col(m.s(8), head("About this book"), text(about, 16, lines = if (m.small) 14 else 18, font = Theme.reading))
+        val drop = if (here) button("Remove from device", filled = false) { Local.remove(b.id); redraw() }.size(MATCH, m.tap) else null
+        col(m.gap, header("Book"), flow({ page }, { page = it; redraw() }, listOfNotNull(top, stars, list, drop, words)).fillH())
     }
+
+    /** Five stars, filled as far as the rating goes. */
+    private fun stars(v: Double): View = object : View(a) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(g: android.graphics.Canvas) {
+            val d = min(height.toFloat(), width / 5f)
+            val y = height / 2f
+            val path = android.graphics.Path()
+            for (i in 0 until 5) for (j in 0 until 10) {
+                val r = d * if (j % 2 == 0) .47f else .2f
+                val t = Math.PI * (j / 5.0 - .5)
+                val px = d * (i + .5f) + r * Math.cos(t).toFloat(); val py = y + r * Math.sin(t).toFloat()
+                if (j == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                if (j == 9) path.close()
+            }
+            p.style = android.graphics.Paint.Style.FILL; p.color = Theme.booksDark
+            g.save(); g.clipRect(0f, 0f, (d * v).toFloat(), height.toFloat()); g.drawPath(path, p); g.restore()
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = m.px(1.2f).toFloat(); p.color = BLACK; g.drawPath(path, p)
+        }
+    }.apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; layoutParams = LinearLayout.LayoutParams(0, m.s(16), 1f) }
 }
 
 // Search ----------------------------------------------------------------------------------------
@@ -486,8 +720,11 @@ class SearchScreen(a: LauncherActivity, private val add: Boolean = false, privat
         val chips = if (recents.isEmpty()) null else col(m.s(9), head("Recent searches"), row(m.s(9), *recents.map { r -> button(r, filled = false) { search(r) } }.toTypedArray()))
         if (q.isEmpty()) return@with col(m.gap, bar, chips)
         col(m.gap, bar, Fill(a) { _, fh ->
-            val rh = m.s(if (m.small) 84 else 106)
-            val per = max(1, (fh - m.tap - m.s(16) * 2 - m.gap) / rh)
+            // At least four results, with a lower page bar and shorter rows if that is what it takes.
+            val bar = m.tap * 5 / 6
+            val room = fh - bar - (m.text(16) * 1.4f).toInt() - m.s(8) - m.px(2)
+            val per = max(min(4, max(1, room / m.px(54))), room / m.s(if (m.small) 84 else 106))
+            val rh = min(room / per, m.s(118))
             load(per)
             val n = pages(total, per)
             val p = object : Pager { override fun prev() { if (page > 0) { page--; redraw() } }; override fun next() { if (page < n - 1) { page++; redraw() } } }
@@ -500,7 +737,7 @@ class SearchScreen(a: LauncherActivity, private val add: Boolean = false, privat
                 else -> col(m.s(8), head(if (total == 1) "1 book" else "$total books"), col(0, line(), *list.map { b ->
                     bookRow(b, rh, listOf(note(b), b.format.uppercase()).filter { it.isNotEmpty() }.joinToString(", "), getButton(b, m.s(if (m.narrow) 104 else 128))) }.toTypedArray()))
             }
-            col(0, body.fillH(), if (n > 1) pager("${page + 1} of $n", null, p, page > 0, page < n - 1) else null)
+            col(0, body.fillH(), if (n > 1) pager("${page + 1} of $n", null, p, page > 0, page < n - 1, bar) else null)
         }.fillH())
     }
 }
@@ -548,6 +785,7 @@ class AddScreen(a: LauncherActivity) : Screen(a) {
         for (u in uris) {
             val x = Up(a.nameOf(u), u, "Sending")
             ups.add(x)
+            if (!Prefs.mobileUp && Net.mobile(a)) { x.state = "Not sent: this is mobile data. Use Wi-Fi, or allow uploads in Settings."; continue }
             work({ Api.upload(x.name, a.contentResolver.getType(u) ?: "application/octet-stream") { a.contentResolver.openInputStream(u) ?: throw java.io.IOException("cannot open") } },
                 { x.state = it; redraw() }) { x.state = "Uploaded"; redraw() }
         }

@@ -11,7 +11,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.*
-import javax.net.ssl.HttpsURLConnection
 
 class ApiError(val code: Int, message: String) : IOException(message)
 
@@ -36,7 +35,6 @@ object Api {
 
     private fun open(base: String, path: String, method: String, headers: Map<String, String>): HttpURLConnection {
         val c = URL("$base/api/v1$path").openConnection() as HttpURLConnection
-        if (c is HttpsURLConnection) Tls.factory?.let { c.sslSocketFactory = it }
         c.requestMethod = method
         c.connectTimeout = 15000
         c.readTimeout = 45000
@@ -57,6 +55,7 @@ object Api {
         c.disconnect()
         throw ApiError(code, when {
             code in 300..399 -> "The server redirects to ${c.getHeaderField("Location") ?: "another address"}. Enter that address instead."
+            code == 403 && c.url.path.contains("/book-requests") -> "Your BookOrbit account may not request books. Whoever runs the server can allow it."
             said == "Password change required" -> "Change your password in BookOrbit on the web first."
             code == 429 -> "Too many tries. Wait a minute and try again."
             code >= 500 -> "The server had a problem (error $code)."
@@ -166,6 +165,28 @@ object Api {
         val r = if (body == null) get(path) else post(path, body)
         cacheFile(path, body).writeText(r)
         return r
+    }
+
+    /** Reads a stream of results as they arrive, until it ends or [use] has had enough. Named events are only progress. */
+    fun events(path: String, use: (JSONObject) -> Boolean) = authed { h ->
+        val c = open(server, path, "GET", h + ("Accept" to "text/event-stream"))
+        try {
+            val end = System.currentTimeMillis() + 60_000
+            check(c).inputStream.bufferedReader().use { r ->
+                var named = false
+                val data = StringBuilder()
+                while (System.currentTimeMillis() < end) {
+                    val l = r.readLine() ?: break
+                    if (l.startsWith("event:")) named = l.substring(6).trim() != "message"
+                    else if (l.startsWith("data:")) data.append(l.substring(5).trim())
+                    else if (l.isEmpty()) {
+                        val more = if (named || data.isEmpty()) true else use(JSONObject(data.toString()))
+                        named = false; data.clear()
+                        if (!more) break
+                    }
+                }
+            }
+        } finally { c.disconnect() }
     }
 
     fun download(path: String, to: File, progress: (Float) -> Unit = {}) = authed { h ->
@@ -311,6 +332,15 @@ object Api {
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 }
 
+/** Whether the tablet is on a phone network now. Holds behind a VPN too, which reports what it runs over. */
+object Net {
+    fun mobile(c: android.content.Context): Boolean {
+        val m = c.getSystemService(android.net.ConnectivityManager::class.java)
+        val n = m.getNetworkCapabilities(m.activeNetwork) ?: return false
+        return n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+    }
+}
+
 // Books ---------------------------------------------------------------------------------------
 
 data class Book(val id: Int, val title: String, val authors: List<String>, val progress: Float?, val status: String?, val fileId: Int,
@@ -341,6 +371,10 @@ data class Book(val id: Int, val title: String, val authors: List<String>, val p
                 o.optJSONObject("readStatus")?.str("status"), f?.optInt("id") ?: 0, f?.optString("format")?.lowercase() ?: "",
                 f?.optLong("sizeBytes") ?: 0L, if (o.optBoolean("hasCover")) o.str("coverVersion") ?: "1" else null, o.str("seriesName"))
         }
+
+        /** From a book's own page, which names some things differently from a list. */
+        fun detail(o: JSONObject): Book = card(JSONObject(o.toString()).put("authors", JSONArray((o.optJSONArray("authors")?.objects() ?: emptyList()).map { it.getString("name") }))
+            .put("hasCover", !o.isNull("coverSource")).put("readingProgress", JSONObject.NULL))
 
         fun cards(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { card(a.getJSONObject(it)) }
     }
@@ -395,5 +429,9 @@ object Days {
     fun key(c: Calendar): String = f().format(c.time)
     fun today(): Calendar = Calendar.getInstance()
     fun ago(n: Int): Calendar = today().apply { add(Calendar.DAY_OF_MONTH, -n) }
+    /** A date the server sent, in the tablet's own style. */
+    fun said(s: String): String = try { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(f().parse(s.take(10))!!) } catch (e: java.text.ParseException) { "" }
+    /** For narrow places. */
+    fun short(seconds: Int): String = if (seconds < 3570) time(seconds) else if (seconds < 36000) String.format(Locale.getDefault(), "%.1f h", seconds / 3600f) else "${(seconds + 1800) / 3600} h"
     fun time(seconds: Int): String { val m = (seconds + 30) / 60; return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min" }
 }

@@ -26,7 +26,8 @@ def edit(path, *swaps):
 
 restore(ko, "make/android.mk", "reader.lua", "platform/android/llapp_main.lua", "frontend/apps/reader/readerui.lua",
         "frontend/apps/reader/modules/readermenu.lua", "frontend/apps/reader/modules/readerstatus.lua",
-        "frontend/apps/reader/modules/readerback.lua")
+        "frontend/apps/reader/modules/readerback.lua", "frontend/apps/reader/modules/readerview.lua",
+        "frontend/apps/filemanager/filemanager.lua")
 restore(droid, "app/build.gradle", "build.gradle", "assets/android.lua", java + "MainActivity.kt", java + "MainApp.kt",
         java + "LuaInterface.kt", "app/src/fdroid", "app/src/main/res/drawable/splash_icon.xml")
 
@@ -47,7 +48,10 @@ shutil.copytree(here / "koreader-plugin/bookorbit.koplugin", plugin)
 edit(ko / "make/android.mk", ("-PprojectName='KOReader'", "-PprojectName='Inklination'"),
      ("\t$(ANDROID_LAUNCHER_DIR)/gradlew \\\n", "\techo \"$(VERSION)_$(DIST)_$$(cksum <$(ANDROID_ASSETS)/module/koreader.7z | cut -d' ' -f1)\""
       " >$(ANDROID_ASSETS)/module/version.txt\n\t$(ANDROID_LAUNCHER_DIR)/gradlew \\\n"))
-edit(droid / "build.gradle", ("ext.minSdk = 18", "ext.minSdk = 21"))
+# Android 11 is the oldest supported. Android warns about apps made for much older versions than its own, so
+# the app is built for Android 14.
+edit(droid / "build.gradle", ("ext.minSdk = 18", "ext.minSdk = 30"), ("ext.targetSdk = 30", "ext.targetSdk = 34"),
+     ("ext.compileSdk = 30", "ext.compileSdk = 34"))
 edit(droid / "app/build.gradle",
      ('applicationId "org.koreader.launcher"', 'applicationId "org.inklination.launcher"'),
      ("            applicationIdSuffix = '.fdroid'\n", ""),
@@ -67,7 +71,23 @@ edit(droid / java / "MainActivity.kt",
                 Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
         }
 """, "        return true\n"),
-     ("    override fun isDebuggable(): Boolean {", """    /** The book was closed: show the home screen and leave KOReader behind it to finish syncing. */
+     # Apps built for Android 14 have to say whether other apps may send these.
+     ("        registerReceiver(event, event.filter)", """        if (Build.VERSION.SDK_INT >= 33) registerReceiver(event, event.filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(event, event.filter)"""),
+     ("        timeout.onResume(this)\n", "        timeout.onResume(this)\n        keepAwake()\n"),
+     ("    override fun isDebuggable(): Boolean {", """    private var awake = false
+
+    /** The launcher's "Keep screen on" setting. KOReader's own one is left alone. */
+    private fun keepAwake() {
+        val wanted = try { java.io.File(getExternalFilesDir(null), "koreader/inklination_screen.txt").readText().trim().endsWith(" 1") }
+            catch (e: java.io.IOException) { false }
+        if (wanted == awake) return
+        awake = wanted
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (wanted) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    /** The book was closed: show the home screen and leave KOReader behind it to finish syncing. */
     override fun showLauncher() {
         startActivity(Intent(this, org.inklination.launcher.LauncherActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
@@ -83,6 +103,33 @@ edit(droid / "assets/android.lua", ("    android.isDebuggable = function()\n", "
 
     android.isDebuggable = function()
 """))
+
+# The launcher's orientation setting comes before a book's own.
+(ko / "frontend/inklination.lua").write_text("""local Inklination = {}
+
+--- The rotation the launcher is locked to, or nil when it follows the tablet.
+function Inklination.rotation()
+    local f = io.open(require("datastorage"):getDataDir() .. "/inklination_screen.txt")
+    if not f then return end
+    local mode = tonumber(f:read("*l"):match("^%-?%d+"))
+    f:close()
+    if mode and mode >= 0 then return mode end
+end
+
+return Inklination
+""")
+edit(ko / "frontend/apps/reader/modules/readerview.lua",
+     ("""    if G_reader_settings:nilOrFalse("lock_rotation") then
+        local setting_name""", """    local launcher_rotation = require("inklination").rotation()
+    if launcher_rotation then
+        self:onSetRotationMode(launcher_rotation)
+    elseif G_reader_settings:nilOrFalse("lock_rotation") then
+        local setting_name"""),
+     ("""    if G_reader_settings:nilOrFalse("lock_rotation") then
+        self.document.configurable.rotation_mode""", """    if G_reader_settings:nilOrFalse("lock_rotation") and not require("inklination").rotation() then
+        self.document.configurable.rotation_mode"""))
+edit(ko / "frontend/apps/filemanager/filemanager.lua",
+     ("""        local mode = G_reader_settings:readSetting("fm_rotation_mode")""", """        local mode = require("inklination").rotation() or G_reader_settings:readSetting("fm_rotation_mode")"""))
 
 leave = "{0}showFileManager(file)\n{1}require(\"android\").showLauncher()\n"
 edit(ko / "frontend/apps/reader/readerui.lua", ("    self:onClose()\n    self:showFileManager(file)\n    return true",

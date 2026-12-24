@@ -4,7 +4,6 @@ import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.os.Build
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -21,7 +20,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Lays sections down the page and starts a new page whenever the next one would not fit. */
-private fun Screen.flow(at: () -> Int, turn: (Int) -> Unit, sections: List<View>): View = with(k) {
+internal fun Screen.flow(at: () -> Int, turn: (Int) -> Unit, sections: List<View>): View = with(k) {
     Fill(a) { w, h ->
         val hs = sections.map { it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)); it.measuredHeight }
         val gap = (m.gap * 1.25f).toInt()
@@ -116,26 +115,27 @@ class StatsScreen(a: LauncherActivity) : Screen(a) {
         val p = Paint().apply { this.color = color }
         override fun onDraw(g: Canvas) = g.drawRect(0f, 0f, width * f, height.toFloat(), p)
     }.apply { layoutParams = LinearLayout.LayoutParams(MATCH, m.s(12)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-
-    private fun columns(v: List<Int>, names: List<String>, h: Int, color: Int, strong: Int, now: Int): View = object : View(a) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = m.text(13) }
-        override fun onDraw(g: Canvas) {
-            val line = m.text(13) * 1.35f
-            val s = (width + m.s(5)).toFloat() / v.size
-            val room = height - 2 * line
-            val top = max(1, v.maxOrNull() ?: 1)
-            v.forEachIndexed { i, x ->
-                val l = i * s
-                val r = l + s - m.s(5)
-                val y = line + room - room * x / top
-                p.color = if (i == now) strong else color; g.drawRect(l, y, r, line + room, p)
-                p.color = BLACK
-                p.typeface = Theme.sansBold; if (x > 0) g.drawText("$x", (l + r) / 2, y - m.s(3), p)
-                p.typeface = Theme.sans; g.drawText(names[i], (l + r) / 2, height - m.s(3).toFloat(), p)
-            }
-        }
-    }.apply { layoutParams = LinearLayout.LayoutParams(MATCH, h + (m.text(13) * 2.7f).toInt()); contentDescription = names.zip(v).joinToString { "${it.first} ${it.second}" } }
 }
+
+/** Labelled columns, one of them picked out. */
+internal fun Kit.columns(v: List<Int>, names: List<String>, h: Int, color: Int, strong: Int, now: Int): View = object : View(c) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = m.text(13) }
+    override fun onDraw(g: Canvas) {
+        val line = m.text(13) * 1.35f
+        val s = (width + m.s(5)).toFloat() / v.size
+        val room = height - 2 * line
+        val top = max(1, v.maxOrNull() ?: 1)
+        v.forEachIndexed { i, x ->
+            val l = i * s
+            val r = l + s - m.s(5)
+            val y = line + room - room * x / top
+            p.color = if (i == now) strong else color; g.drawRect(l, y, r, line + room, p)
+            p.color = BLACK
+            p.typeface = Theme.sansBold; if (x > 0) g.drawText("$x", (l + r) / 2, y - m.s(3), p)
+            p.typeface = Theme.sans; g.drawText(names[i], (l + r) / 2, height - m.s(3).toFloat(), p)
+        }
+    }
+}.apply { layoutParams = LinearLayout.LayoutParams(MATCH, h + (m.text(13) * 2.7f).toInt()); contentDescription = names.zip(v).joinToString { "${it.first} ${it.second}" } }
 
 // Settings --------------------------------------------------------------------------------------
 
@@ -192,13 +192,13 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
                 g.drawRect(m.px(1).toFloat(), m.px(1).toFloat(), w - m.px(1), h - m.px(1), Paint().apply { style = Paint.Style.STROKE; strokeWidth = m.px(2).toFloat() })
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(tw, th).apply { gravity = Gravity.CENTER } }
-        val lock = col(m.s(9), between(head("Lock screen"), if (Build.VERSION.SDK_INT >= 29 && !m.narrow) button("Save as picture", filled = false, size = 14) { LockArt.export(a) } else null),
-            if (!LockArt.supported) text("Changing the lock screen needs Android 7 or newer.", 15, lines = 3)
-            else grid(4, gx, gx, listOf("off" to "System", "wallpaper" to if (m.narrow) "Picture" else "Wallpaper", "stats" to "Stats", "cover" to "Cover").map { (key, n) ->
+        val lock = col(m.s(9), between(head("Lock screen"), if (!m.narrow) button("Save as picture", filled = false, size = 14) { LockArt.export(a) } else null),
+            grid(4, gx, gx, listOf("off" to "System", "wallpaper" to if (m.narrow) "Picture" else "Wallpaper", "stats" to "Stats", "cover" to "Cover").map { (key, n) ->
                 option(Prefs.lock == key, lh, n, { if (key == "wallpaper") a.pick("image/*") { save(it[0], "lock"); lock(key) } else lock(key) }, mini(key), text(n, small, bold = true).apply { gravity = Gravity.CENTER }) }, lh))
 
         fun link(n: String, icon: Int, on: () -> Unit) = button(n, filled = false, trailing = icon, spread = true, size = if (m.narrow) 14 else 16) { on() }
         val links = grid(2, gx, gx, listOf(link(if (m.narrow) "Server" else "BookOrbit server", R.drawable.ic_next) { a.go(ServerScreen(a)) }, link("Android settings", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_SETTINGS)) },
+            link("Home screen", R.drawable.ic_next) { a.go(HomePartsScreen(a)) }, link(if (m.narrow) "Screen, files" else "Screen and downloads", R.drawable.ic_next) { a.go(OptionsScreen(a)) },
             link("Home app", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_HOME_SETTINGS)) }, link("About", R.drawable.ic_next) { a.go(AboutScreen(a)) }), m.tap)
         col(m.gap, top, flow({ page }, { page = it; redraw() }, listOf(links, font, color, back, lock)).fillH())
     }

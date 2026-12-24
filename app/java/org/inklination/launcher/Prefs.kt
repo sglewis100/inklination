@@ -52,6 +52,27 @@ object Prefs {
     var lastOpened by Num("lastOpened", 0)
     var lastSync by Str("lastSync", "")
 
+    /** "auto", "portrait" or "landscape". */
+    var turn by Str("turn", "auto")
+    /** "off", "reading" or "always". */
+    var awake by Str("awake", "off")
+    var mobileDown by Flag("mobileDown", false)
+    var mobileUp by Flag("mobileUp", false)
+    var autoGet by Flag("autoGet", true)
+    var tidy by Flag("tidy", false)
+    /** Home sections in order; one that is switched off starts with a minus. */
+    var home by Str("home", "")
+    var pins by Str("pins", "[]")
+    /** The day "Discover unread" was last dealt, so it keeps still for a day. */
+    var dealt by Str("dealt", "")
+
+    /** The parts of these that KOReader, in its own process, has to know. */
+    fun tellReader() {
+        val turned = when (turn) { "portrait" -> 0; "landscape" -> 1; else -> -1 }
+        try { File(shared("koreader"), "inklination_screen.txt").writeText("$turned ${if (awake == "off") 0 else 1}\n") }
+        catch (e: java.io.IOException) { android.util.Log.w("Inklination", "screen settings not saved for KOReader") }
+    }
+
     var recent: List<String>
         get() = JSONArray(sp.getString("recent", "[]")).let { a -> List(a.length()) { a.getString(it) } }
         set(v) { sp.edit().putString("recent", JSONArray(v).toString()).apply() }

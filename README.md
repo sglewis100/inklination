@@ -15,10 +15,16 @@ opens in [KOReader](https://github.com/koreader/koreader), which is built in, so
 
 It is made for e-ink: high contrast, large buttons, pages instead of scrolling, and no animations.
 
-> **This is an early release.** It has been tested on virtual tablets running Android 14 and Android 5.0, and not yet
-> on a real e-ink screen. If you try it, please [say how it went](https://github.com/sglewis100/inklination/issues).
+> **This is an early release.** It has been tested on virtual tablets running Android 14 and Android 11, and has had
+> little use on real e-ink screens. If you try it, please [say how it went](https://github.com/sglewis100/inklination/issues).
 
 ## What it does
+
+### A home screen you page through
+
+The first page has your current book, today's figures and what is up next. The pages after it hold the rest: your
+reading, recently added, want to read, next in series, something to discover, passages from your highlights, and the
+shelves you pin. Choose which sections you see, and their order, in Settings.
 
 ### Your whole library, on the tablet
 
@@ -27,6 +33,13 @@ unread, finished or on device, sort 22 ways, and search everything. Download boo
 from the tablet to your server.
 
 ![The library, and the ways to browse it](docs/images/library.png)
+
+### Your history, notebook and requests
+
+Look back at what you have read, reread your highlights and notes, and ask for books your library does not have yet. A
+book's page shows its community ratings.
+
+![Reading history, and the notebook](docs/images/records.png)
 
 ### Reading that stays in sync
 
@@ -52,9 +65,12 @@ background.
 
 ![A customized home screen, and the settings](docs/images/custom.png)
 
+Lock the orientation, keep the screen on, and decide whether books may be downloaded or uploaded over mobile data. Books
+can download by themselves when you open them, and leave the tablet once you have finished them.
+
 ### A lock screen for readers
 
-Show your reading statistics, the cover of your current book or a picture of your own. Needs Android 7 or newer.
+Show your reading statistics, the cover of your current book or a picture of your own.
 
 ![Lock screens with statistics and a book cover](docs/images/lock.png)
 
@@ -62,7 +78,7 @@ Show your reading statistics, the cover of your current book or a picture of you
 
 ## What you need
 
-- An Android tablet with a 64-bit ARM processor and Android 5.0 or newer. There is no 32-bit download yet.
+- An Android tablet with a 64-bit ARM processor and Android 11 or newer. There is no 32-bit download yet.
 - A [BookOrbit](https://github.com/bookorbit/bookorbit) server the tablet can reach, and an account on it. Inklination
   was written against BookOrbit 3.13.
 
@@ -78,6 +94,8 @@ Show your reading statistics, the cover of your current book or a picture of you
 - **Uninstalling removes downloaded books.** They live in the app's own folder. Your library on the server is not touched.
 - **Your password is not stored.** The app keeps the session's tokens in private storage, and connects
   KOReader's syncing for you, using your account's KOReader login or making one.
+- **Some of BookOrbit stays in BookOrbit.** It keeps a few features, such as the reading journal, for its official apps.
+  The notebook here has your highlights and their notes. Requests need an account that is allowed to make them.
 - **It asks for no storage permission**, and has no ads or tracking.
 
 ## License

@@ -16,8 +16,6 @@ import java.io.IOException
  * lock screen itself, so each choice is drawn as an image and handed to the system.
  */
 object LockArt {
-    val supported get() = Build.VERSION.SDK_INT >= 24
-
     fun scene(g: Canvas, w: Float, h: Float) {
         g.save(); g.scale(w / 100, h / 126)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -33,18 +31,6 @@ object LockArt {
 
     /** Android 12 and later enlarge the lock screen's picture by this much, which cuts off its edges. */
     private const val ZOOM = 1.1f
-
-    /** The whole cover, on the average color of its own edges. */
-    private fun whole(g: Canvas, c: Bitmap, w: Float, h: Float, zoom: Float) {
-        var red = 0L; var green = 0L; var blue = 0L; var n = 0
-        fun add(x: Int, y: Int) { val p = c.getPixel(x, y); red += Color.red(p); green += Color.green(p); blue += Color.blue(p); n++ }
-        for (i in 0 until 50) { val y = i * (c.height - 1) / 49; add(0, y); add(c.width - 1, y); val x = i * (c.width - 1) / 49; add(x, 0); add(x, c.height - 1) }
-        g.drawColor(Theme.tone(Color.rgb((red / n).toInt(), (green / n).toInt(), (blue / n).toInt())))
-        val k = minOf(w / c.width, h / c.height) / zoom
-        g.save(); g.translate((w - c.width * k) / 2, (h - c.height * k) / 2)
-        Covers.crop(g, c, c.width * k, c.height * k)
-        g.restore()
-    }
 
     /**
      * Null when there is nothing to show yet, such as statistics before the first sync. With [clock], the
@@ -62,7 +48,7 @@ object LockArt {
             "cover" -> {
                 val b = Local.book(Prefs.lastOpened) ?: return null
                 val c = Covers.bitmap(b, w)
-                if (c != null) whole(g, c, fw, fh, if (split) ZOOM else 1f) else Covers.drawPlain(g, b, fw, fh)
+                if (c != null) Covers.whole(g, c, fw, fh, if (split) ZOOM else 1f) else Covers.drawPlain(g, b, fw, fh)
             }
             "stats" -> {
                 val s = ReadingStats.cached() ?: return null
@@ -105,7 +91,7 @@ object LockArt {
         return bmp
     }
 
-    private fun stamp(): String = "3|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
+    private fun stamp(): String = "4|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
         "wallpaper" -> File(Prefs.dir("pictures"), "lock").lastModified().toString()
         "cover" -> "${Prefs.lastOpened}"
         "stats" -> ReadingStats.cached()?.let { "${it.today}/${it.streak}/${Days.key(Days.today())}" } ?: ""
@@ -114,13 +100,13 @@ object LockArt {
 
     /** Hands the chosen picture to Android, but only when it would look different. */
     fun update(a: LauncherActivity, told: (Boolean) -> Unit = {}) {
-        if (!supported || Prefs.lock == "off") return
+        if (Prefs.lock == "off") return
         a.work({
             val s = stamp()
             if (s == Prefs.lockShown) return@work true
             val d = a.resources.displayMetrics
             val b = draw(Prefs.lock, d.widthPixels, d.heightPixels, true) ?: return@work false
-            if (Build.VERSION.SDK_INT >= 24) WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK)
+            WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK)
             Prefs.lockShown = s
             true
         }, { told(false) }, told)
@@ -128,7 +114,6 @@ object LockArt {
 
     /** Saves the picture where a device's own "sleep screen" setting can find it. */
     fun export(a: LauncherActivity) {
-        if (Build.VERSION.SDK_INT < 29) return
         a.work({
             val d = a.resources.displayMetrics
             val b = draw(if (Prefs.lock == "off") "wallpaper" else Prefs.lock, d.widthPixels, d.heightPixels, false) ?: throw ApiError(0, "There is nothing to draw yet. Open a book first.")

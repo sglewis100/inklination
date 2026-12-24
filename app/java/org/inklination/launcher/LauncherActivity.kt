@@ -2,8 +2,11 @@ package org.inklination.launcher
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.*
 import android.graphics.drawable.Drawable
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.*
 import android.provider.OpenableColumns
@@ -16,6 +19,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /** One page of the launcher. It is built again from its own fields whenever something changes. */
 abstract class Screen(a: LauncherActivity) {
@@ -53,6 +58,11 @@ class LauncherActivity : Activity() {
     private var fling: GestureDetector? = null
     private var picked: ((List<Uri>) -> Unit)? = null
     private var seen = false
+    private var resumed = false
+    /** A home screen drawn without a connection is filled in as soon as there is one. */
+    private val online = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(n: Network) { main.postDelayed({ (current as? HomeScreen)?.let { if (it.offline && !isDestroyed) it.open() } }, 3000) }
+    }
     val current: Screen? get() = stack.lastOrNull()
 
     override fun onCreate(saved: Bundle?) {
@@ -60,20 +70,18 @@ class LauncherActivity : Activity() {
         Prefs.init(this)
         Theme.load(this)
         Local.load()
-        // Sync that could not be set up at sign-in, or whose key has changed since, is put right quietly.
-        work({ Tls.init(this); if (saved == null && Api.signedIn) Api.setUpSync() }, {}) {}
-        if (Build.VERSION.SDK_INT >= 23) {
-            window.statusBarColor = WHITE
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
-        }
-        if (Build.VERSION.SDK_INT >= 26) window.navigationBarColor = WHITE
+        window.statusBarColor = WHITE
+        window.navigationBarColor = WHITE
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         fling = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
                 val from = e1 ?: return false
                 val dx = e2.x - from.x
-                if (abs(dx) < kit.m.px(60) || abs(dx) < 2 * abs(e2.y - from.y)) return false
-                current?.pager?.let { if (dx < 0) it.next() else it.prev() }
+                val dy = e2.y - from.y
+                if (max(abs(dx), abs(dy)) < kit.m.px(60) || max(abs(dx), abs(dy)) < 2 * min(abs(dx), abs(dy))) return false
+                // Swiping left or up both go on to the next page.
+                current?.pager?.let { if ((if (abs(dx) > abs(dy)) dx else dy) < 0) it.next() else it.prev() }
                 return true
             }
         })
@@ -83,7 +91,10 @@ class LauncherActivity : Activity() {
         @Suppress("DEPRECATION", "UNCHECKED_CAST")
         val kept = lastNonConfigurationInstance as? List<Screen>
         if (kept.isNullOrEmpty()) go(HomeScreen(this), clear = true) else { kept.forEach { it.a = this }; stack.addAll(kept); show() }
-        Downloads.changed = { val c = current; if (c is AddScreen || c is AddListScreen || c is BookScreen || c is SearchScreen || c is HomeScreen) show() }
+        // Sync that could not be set up at sign-in, or whose key has changed since, is put right quietly.
+        whenStored { applyScreen(); show(); if (saved == null) work({ if (Api.signedIn) Api.setUpSync() }, {}) {} }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(online)
+        Downloads.changed = { val c = current; if (c is BookScreen && resumed) c.arrived(); if (c is AddScreen || c is AddListScreen || c is BookScreen || c is SearchScreen || c is HomeScreen) show() }
     }
 
     /** Android 12 and newer restart the activity when the wallpaper changes, so the open screens are carried over. */
@@ -97,12 +108,40 @@ class LauncherActivity : Activity() {
         // Coming back from a book, the progress shown here is out of date.
         if (seen) { (current as? HomeScreen)?.open(); show() }
         seen = true
+        resumed = true
+        tidy()
         LockArt.update(this)
     }
 
-    override fun onDestroy() { Downloads.changed = null; pool.shutdown(); super.onDestroy() }
+    /** After a restart Android opens the home app before shared storage is there, so what needs it waits. */
+    private fun whenStored(run: () -> Unit) {
+        if (isDestroyed) return
+        if (Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED) run() else main.postDelayed({ whenStored(run) }, 1000)
+    }
+
+    override fun onPause() { resumed = false; super.onPause() }
+
+    /** KOReader is still syncing when it hands back to this screen, so a second look follows. */
+    private fun tidy() {
+        if (!Prefs.tidy) return
+        val look = Runnable { if (resumed) work({ Local.tidy(this) }, {}) { if (it > 0) show() } }
+        look.run()
+        main.postDelayed(look, 45_000)
+    }
+
+    /** Puts the orientation and keep-awake settings into effect. */
+    fun applyScreen() {
+        val turn = when (Prefs.turn) { "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE; else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        if (requestedOrientation != turn) requestedOrientation = turn
+        if (Prefs.awake == "always") window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Prefs.tellReader()
+    }
+
+    override fun onDestroy() { Downloads.changed = null; getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online); pool.shutdown(); super.onDestroy() }
 
     fun go(s: Screen, clear: Boolean = false) { hideKeyboard(); if (clear) stack.clear(); stack.add(s); s.open(); show() }
+    /** Shows [s] in place of [old], so that going back skips it. */
+    fun swap(old: Screen, s: Screen) { val i = stack.indexOf(old); if (i < 0) return; stack[i] = s; s.open(); if (current === s) show() }
     fun back() { hideKeyboard(); if (stack.size > 1) { stack.removeAt(stack.size - 1); show() } }
     fun show() { if (::kit.isInitialized) root.rebuild() }
 

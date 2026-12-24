@@ -23,6 +23,8 @@ object Theme {
     lateinit var display: Typeface
     lateinit var sans: Typeface
     lateinit var sansBold: Typeface
+    /** For passages from books. */
+    lateinit var reading: Typeface
     var color = false
     var accent = BLACK
     val swatches = intArrayOf(0xFF000000.toInt(), 0xFF24506E.toInt(), 0xFF8A4636.toInt(), 0xFF3C5C3A.toInt(), 0xFF5E3A5C.toInt(), 0xFF80601C.toInt())
@@ -32,6 +34,7 @@ object Theme {
         val a = c.assets
         sans = Typeface.createFromAsset(a, "fonts/NotoSans-Regular.ttf")
         sansBold = Typeface.createFromAsset(a, "fonts/NotoSans-Bold.ttf")
+        reading = Typeface.create("serif", Typeface.NORMAL)
         display = fontFor(c, Prefs.font)
         color = Prefs.color
         accent = if (color) Prefs.accent else gray(Prefs.accent)
@@ -97,7 +100,7 @@ class Fill(c: Context, val build: (Int, Int) -> View) : FrameLayout(c) {
     private var lastH = 0
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        if (w > 0 && h > 0 && (w != lastW || h != lastH)) { lastW = w; lastH = h; post { rebuild() } }
+        if (w > 0 && h > 0 && (w != lastW || h != lastH)) { lastW = w; lastH = h; post { if (isAttachedToWindow) rebuild() } }
     }
     fun rebuild() {
         if (lastW == 0) return
@@ -139,7 +142,7 @@ class Kit(val c: Context, val m: Metrics) {
     fun title(s: CharSequence, size: Number = 34, lines: Int = 1) =
         text(s, if (m.small) size.toFloat() * .9f else size, lines = lines, font = Theme.display).also { heading(it) }
     fun head(s: CharSequence) = text(s, 16, bold = true).also { heading(it) }
-    private fun heading(v: View) { if (android.os.Build.VERSION.SDK_INT >= 28) v.isAccessibilityHeading = true }
+    private fun heading(v: View) { v.isAccessibilityHeading = true }
 
     fun icon(res: Int, tint: Int = BLACK, size: Number = 22, desc: String? = null): ImageView = ImageView(c).apply {
         setImageDrawable(c.resources.getDrawable(res, c.theme).mutate().also { it.setTint(tint) })
@@ -182,6 +185,7 @@ class Kit(val c: Context, val m: Metrics) {
         orientation = LinearLayout.VERTICAL
         v.filterNotNull().forEachIndexed { i, x ->
             if (i > 0 && gap > 0) addView(gapH(gap))
+            (x.parent as? ViewGroup)?.removeView(x) // still in the last layout when the screen changes size
             val lp = x.layoutParams as? LinearLayout.LayoutParams
             addView(x, lp ?: LinearLayout.LayoutParams(MATCH, WRAP))
         }
@@ -193,6 +197,7 @@ class Kit(val c: Context, val m: Metrics) {
         isBaselineAligned = false
         v.filterNotNull().forEachIndexed { i, x ->
             if (i > 0 && gap > 0) addView(Space(c), LinearLayout.LayoutParams(gap, 1))
+            (x.parent as? ViewGroup)?.removeView(x) // still in the last layout when the screen changes size
             val lp = x.layoutParams as? LinearLayout.LayoutParams
             addView(x, lp ?: LinearLayout.LayoutParams(WRAP, WRAP))
         }
@@ -225,11 +230,11 @@ class Kit(val c: Context, val m: Metrics) {
         layoutParams = LinearLayout.LayoutParams(MATCH, m.tap)
     }
 
-    fun pager(label: String, left: View?, p: Pager, canPrev: Boolean, canNext: Boolean): View = row(m.s(10),
+    fun pager(label: String, left: View?, p: Pager, canPrev: Boolean, canNext: Boolean, h: Int = m.tap): View = row(m.s(10),
         (left ?: Space(c)).weight(), text(label),
-        iconButton(R.drawable.ic_prev, "Previous page") { p.prev() }.apply { isEnabled = canPrev; alpha = if (canPrev) 1f else .35f },
-        iconButton(R.drawable.ic_next, "Next page") { p.next() }.apply { isEnabled = canNext; alpha = if (canNext) 1f else .35f })
-        .size(MATCH, m.tap)
+        iconButton(R.drawable.ic_prev, "Previous page", size = h) { p.prev() }.apply { isEnabled = canPrev; alpha = if (canPrev) 1f else .35f },
+        iconButton(R.drawable.ic_next, "Next page", size = h) { p.next() }.apply { isEnabled = canNext; alpha = if (canNext) 1f else .35f })
+        .size(MATCH, h)
 
     fun progress(pct: Float, h: Number = 12): View = object : View(c) {
         val p = Paint()
