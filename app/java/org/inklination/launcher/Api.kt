@@ -22,6 +22,10 @@ object Api {
     val user: String get() = sp.getString("user", "") ?: ""
     val signedIn: Boolean get() = server.isNotEmpty() && (sp.contains("refresh") || sp.contains("apiKey"))
 
+    /** How far the server's clock is ahead of this one, in milliseconds. */
+    @Volatile var skew = 0L
+        private set
+
     /** Accepts what people type: no scheme, a trailing slash, or the API path itself. */
     fun normalize(raw: String): String {
         var s = raw.trim().trimEnd('/')
@@ -49,6 +53,8 @@ object Api {
         val code = try { c.responseCode } catch (e: javax.net.ssl.SSLException) {
             throw ApiError(0, "The server's security certificate was not accepted.")
         } catch (e: IOException) { throw ApiError(0, "Could not reach the server.") }
+        // Times sent to the server are put on its clock, because a tablet's own is often wrong.
+        c.date.let { if (it > 0) skew = it - System.currentTimeMillis() }
         if (code in 200..299) return c
         val body = c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
         val said = try { JSONObject(body).let { o -> o.optJSONArray("message")?.optString(0) ?: o.optString("message") } } catch (e: JSONException) { "" }
@@ -118,9 +124,8 @@ object Api {
     }
 
     private fun forgetAccount() {
-        sp.edit().remove("access").remove("refresh").remove("apiKey").remove("user").remove("koUser").remove("koPass").remove("koKey").commit()
+        sp.edit().remove("access").remove("refresh").remove("apiKey").remove("user").commit()
         Prefs.dir("responses").listFiles()?.forEach { it.delete() }
-        accountFile.delete()
     }
 
     private val lock = Any()
@@ -157,6 +162,9 @@ object Api {
 
     fun get(path: String): String = authed { raw(server, "GET", path, null, it) }
     fun post(path: String, body: JSONObject): String = authed { raw(server, "POST", path, body.toString(), it) }
+    fun put(path: String, body: JSONObject): String = authed { raw(server, "PUT", path, body.toString(), it) }
+    fun patch(path: String, body: JSONObject): String = authed { raw(server, "PATCH", path, body.toString(), it) }
+    fun delete(path: String): String = authed { raw(server, "DELETE", path, null, it) }
 
     private fun cacheFile(path: String, body: JSONObject?) = File(Prefs.dir("responses"), sha(path + (body ?: "")))
     /** The last answer to the same request, for drawing at once and for reading offline. */
@@ -224,110 +232,7 @@ object Api {
         } finally { c.disconnect() }
     }
 
-    // KOReader sync ---------------------------------------------------------------------------
-
-    /** Read by the bundled KOReader plugin at startup, so signing in here also signs KOReader in. */
-    val accountFile: File get() = File(Prefs.shared("koreader"), "bookorbit_provision.lua")
-    val koreaderReady: Boolean get() = accountFile.exists()
-
-    enum class Sync { READY, NEEDS_PASSWORD, OFF, NOT_ALLOWED }
-
-    /**
-     * Signs KOReader in with what the person has already signed in with. BookOrbit gives a signed-in account the key of
-     * its own KOReader login, inside the plugin download it offers. Only when it cannot is a password asked for.
-     */
-    fun setUpSync(): Sync {
-        val key = sp.getString("koKey", null) ?: sp.getString("koPass", null)?.let { md5(it) }
-        val name = sp.getString("koUser", null)
-        if (koreaderReady && key != null && name != null) {
-            // The password may have been replaced elsewhere since.
-            try { tryKey(name, key); saveSync(name, key); return Sync.READY } catch (e: ApiError) { if (e.code != 401 && e.code != 403) throw e }
-        }
-        return try {
-            val now = get("/koreader/credentials").trim()
-            if (now.startsWith("{")) {
-                val o = JSONObject(now)
-                val login = o.getString("username")
-                sp.edit().putString("koUser", login).commit()
-                if (!o.optBoolean("syncEnabled", true)) return Sync.OFF
-                val given = givenKey() ?: return Sync.NEEDS_PASSWORD
-                try { tryKey(login, given) } catch (e: ApiError) { if (e.code == 401) return Sync.NEEDS_PASSWORD else throw e }
-                saveSync(login, given)
-                return Sync.READY
-            }
-            val password = newPassword()
-            val base = user.ifEmpty { "reader" }.padEnd(3, '_').take(80)
-            var login = base
-            try { post("/koreader/credentials", JSONObject().put("username", login).put("password", password)) } catch (e: ApiError) {
-                if (e.code != 409) throw e
-                login = base + "-" + password.take(6)
-                post("/koreader/credentials", JSONObject().put("username", login).put("password", password))
-            }
-            saveSync(login, md5(password), password)
-            Sync.READY
-        } catch (e: ApiError) { if (e.code == 403) Sync.NOT_ALLOWED else throw e }
-    }
-
-    /** The key in BookOrbit's ready-made plugin download, or null when this server or account has none to give. */
-    private fun givenKey(): String? = try {
-        authed { h ->
-            val c = open(server, "/koreader/plugin-package?origin=" + enc(server), "GET", h)
-            try {
-                java.util.zip.ZipInputStream(check(c).inputStream.buffered()).use { z ->
-                    generateSequence { z.nextEntry }.firstOrNull { it.name.endsWith("/bookorbit_provision.lua") }
-                        ?.let { Regex("userkey\\s*=\\s*[\"']([0-9a-fA-F]{32})[\"']").find(z.readBytes().toString(Charsets.UTF_8))?.groupValues?.get(1) }
-                }
-            } finally { c.disconnect() }
-        }
-    } catch (e: ApiError) { if (e.code == 0) throw e else null }
-
-    private fun tryKey(name: String, key: String) { raw(server, "GET", "/koreader/users/auth", null, mapOf("x-auth-user" to name, "x-auth-key" to key)) }
-
-    fun connectSync(password: String) {
-        if (password.isEmpty()) throw ApiError(0, "Enter the KOReader password first.")
-        val name = sp.getString("koUser", null) ?: throw ApiError(0, "Sign in again first.")
-        try { tryKey(name, md5(password)) } catch (e: ApiError) {
-            throw when (e.code) {
-                401 -> ApiError(401, "That KOReader password was not accepted.")
-                429 -> ApiError(429, "Too many tries. Wait a few minutes, then try again.")
-                else -> e
-            }
-        }
-        saveSync(name, md5(password), password)
-    }
-
-    /** For when nobody knows the KOReader password any more. Other readers using it must be given the new one. */
-    fun replaceSyncPassword() {
-        val name = sp.getString("koUser", null) ?: throw ApiError(0, "Sign in again first.")
-        val password = newPassword()
-        authed { raw(server, "PATCH", "/koreader/credentials", JSONObject().put("password", password).toString(), it) }
-        saveSync(name, md5(password), password)
-    }
-
-    /** Short enough to type on another tablet; without letters and digits that look alike. */
-    private fun newPassword(): String {
-        val from = "abcdefghjkmnpqrstuvwxyz23456789"
-        val r = SecureRandom()
-        return (1..3).joinToString("-") { (1..4).map { from[r.nextInt(from.length)] }.joinToString("") }
-    }
-
-    /** The [password] is kept only when it is known, to show it for use in KOReader elsewhere. */
-    private fun saveSync(name: String, key: String, password: String? = null) {
-        val same = koreaderReady && sp.getString("koUser", null) == name && sp.getString("koKey", null) == key
-        val shown = password ?: sp.getString("koPass", null)?.takeIf { md5(it) == key }
-        sp.edit().putString("koUser", name).putString("koKey", key).putString("koPass", shown).commit()
-        if (same) return
-        accountFile.writeText("return { server_url = ${lua(server)}, username = ${lua(name)}, userkey = ${lua(key)}, generated_at = ${System.currentTimeMillis()} }\n")
-    }
-
-    /** A Lua string holding exactly [s]: anything but plain letters and digits is written as its byte. */
-    private fun lua(s: String) = "\"" + s.toByteArray().joinToString("") { b ->
-        val c = b.toInt() and 0xFF
-        if (c.toChar().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }) c.toChar().toString() else "\\%03d".format(c)
-    } + "\""
-
     private fun hex(algorithm: String, s: String) = MessageDigest.getInstance(algorithm).digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
-    fun md5(s: String) = hex("MD5", s)
     fun sha(s: String) = hex("SHA-256", s)
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 }
@@ -353,8 +258,8 @@ data class Book(val id: Int, val title: String, val authors: List<String>, val p
         .put("cover", cover ?: JSONObject.NULL).put("series", series ?: JSONObject.NULL)
 
     companion object {
-        /** Formats KOReader opens, most comfortable first. */
-        private val FORMATS = listOf("epub", "kepub", "azw3", "mobi", "azw", "fb2", "cbz", "cbr", "pdf", "djvu", "docx", "rtf", "txt", "html")
+        /** Formats the reader opens, most comfortable first. */
+        private val FORMATS = listOf("epub", "kepub", "azw3", "mobi", "azw", "fb2", "cbz", "pdf", "txt")
 
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).ifEmpty { null }
 

@@ -12,7 +12,6 @@ import android.widget.LinearLayout
 import android.widget.Space
 import org.json.JSONArray
 import org.json.JSONObject
-import org.koreader.launcher.R
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.max
@@ -629,7 +628,7 @@ class BookScreen(a: LauncherActivity, private val b: Book, override val tab: Str
             here -> button(read, h = m.s(56), size = 18) { Local.read(a, b) }.size(MATCH, m.s(56))
             s != null && s.error == null -> col(m.s(8), text(if (s.running) "Downloading, ${percent(s.pct)}" else "Waiting for another download", 16, bold = true), progress(s.pct),
                 if (opening) text("It opens when it is ready.", 14) else null)
-            b.fileId == 0 -> text("This book has no file KOReader can open.", 16, lines = 3)
+            b.fileId == 0 -> text("This book has no file this app can open. It reads EPUB, Kindle, FB2, PDF, CBZ and TXT.", 16, lines = 3)
             else -> button(if (s?.error != null) "Try the download again" else if (Prefs.autoGet) read else "Download", h = m.s(56), size = 18) { fetch(); redraw() }.size(MATCH, m.s(56))
         }
         val facts = listOfNotNull(b.series?.let { "Series" to it }, "Status" to note(b), if (b.fileId != 0) "File" to listOf(b.format.uppercase(), size(b.size)).filter { it.isNotEmpty() }.joinToString(", ") else null) + extra

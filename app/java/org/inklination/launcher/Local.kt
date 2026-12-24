@@ -19,7 +19,7 @@ object Local {
     private val keep = HashSet<Int>()
 
     @Synchronized fun load() {
-        books.clear(); keep.clear()
+        books.clear(); keep.clear(); loaded = true
         if (!index.exists()) return
         val o = try { JSONObject(index.readText()) } catch (e: Exception) { return }
         for (k in o.keys()) try {
@@ -47,13 +47,11 @@ object Local {
 
     /**
      * Removes books that were finished on this tablet. The server has to agree that they are, which
-     * also shows that KOReader has finished syncing them. Blocks.
+     * also shows that they have been synced. Blocks.
      */
     fun tidy(c: Context): Int {
         if (!Prefs.tidy || !Api.signedIn) return 0
-        // A book may still be open in KOReader behind the home screen.
-        val open = c.getSystemService(android.app.ActivityManager::class.java).runningAppProcesses.orEmpty().any { it.processName.endsWith(":reader") }
-        val done = synchronized(this) { books.values.map { it.first }.filter { it.id !in keep && ended(it) && !(open && it.id == Prefs.lastOpened) } }
+        val done = synchronized(this) { books.values.map { it.first }.filter { it.id !in keep && ended(it) } }
         var n = 0
         for (b in done) {
             val s = JSONObject(Api.get("/books/${b.id}")).optJSONObject("readStatus")?.optString("status")
@@ -67,23 +65,23 @@ object Local {
         return File(Prefs.shared("books"), "${clean(b.author)} - ${clean(b.title)} (${b.id}).${b.format}")
     }
 
-    /** The notes file KOReader keeps beside a book. */
-    private fun notes(b: Book): String? {
+    /** Notes that KOReader, which came with this app before version 0.2, kept beside a book. */
+    private fun old(b: Book): String? {
         val f = file(b.id) ?: return null
         return File(f.path.substringBeforeLast('.') + ".sdr", "metadata.${f.extension}.lua").takeIf { it.exists() }?.readText()
     }
-    /** How far KOReader says this book has been read. */
-    fun progress(b: Book): Float? =
-        notes(b)?.let { Regex("\\[\"percent_finished\"\\]\\s*=\\s*([0-9.eE-]+)").find(it)?.groupValues?.get(1)?.toFloatOrNull() } ?: b.progress
-    /** Marked finished in KOReader. */
-    private fun ended(b: Book) = notes(b)?.contains(Regex("\\[\"status\"\\]\\s*=\\s*\"complete\"")) == true
+    /** How far this book has been read, on this tablet if it was opened here. */
+    fun progress(b: Book): Float? = (if (Journal.exists(b.id)) Journal.of(b.id).place?.part else null)
+        ?: old(b)?.let { Regex("\\[\"percent_finished\"\\]\\s*=\\s*([0-9.eE-]+)").find(it)?.groupValues?.get(1)?.toFloatOrNull() } ?: b.progress
+    private fun ended(b: Book) = Journal.exists(b.id) && Journal.of(b.id).finished || old(b)?.contains(Regex("\\[\"status\"\\]\\s*=\\s*\"complete\"")) == true
+
+    private var loaded = false
+    /** Reads the list of books unless that was done already. */
+    @Synchronized fun ready() { if (!loaded) load() }
 
     fun read(c: Context, b: Book) {
-        val f = file(b.id) ?: return
-        Prefs.lastOpened = b.id
-        Prefs.tellReader()
-        c.startActivity(Intent(Intent.ACTION_VIEW, Uri.fromFile(f)).setClass(c, org.koreader.launcher.MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        if (file(b.id) == null) return
+        c.startActivity(Intent(c, ReaderActivity::class.java).putExtra("book", b.id).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 }
 

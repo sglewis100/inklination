@@ -12,30 +12,13 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import org.json.JSONObject
-import org.koreader.launcher.R
 import java.io.File
 import java.util.*
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Lays sections down the page and starts a new page whenever the next one would not fit. */
-internal fun Screen.flow(at: () -> Int, turn: (Int) -> Unit, sections: List<View>): View = with(k) {
-    Fill(a) { w, h ->
-        val hs = sections.map { it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)); it.measuredHeight }
-        val gap = (m.gap * 1.25f).toInt()
-        val out = ArrayList<MutableList<View>>()
-        fun pack(room: Int) { out.clear(); var used = 0; for ((i, s) in sections.withIndex()) { if (out.isEmpty() || used + gap + hs[i] > room) { out.add(ArrayList()); used = hs[i] } else used += gap + hs[i]; out.last().add(s) } }
-        pack(h)
-        if (out.size > 1) pack(h - m.tap - m.gap)
-        val n = out.size
-        val page = at().coerceIn(0, n - 1)
-        for (s in sections) (s.parent as? android.view.ViewGroup)?.removeView(s)
-        val p = object : Pager { override fun prev() { if (page > 0) turn(page - 1) }; override fun next() { if (page < n - 1) turn(page + 1) } }
-        pager = p
-        col(0, col(gap, *out[page].toTypedArray()).fillH(), if (n > 1) pager("Page ${page + 1} of $n", null, p, page > 0, page < n - 1) else null)
-    }
-}
+internal fun Screen.flow(at: () -> Int, turn: (Int) -> Unit, sections: List<View>): View = k.flow(at, turn, { pager = it }, sections)
 
 // Statistics ------------------------------------------------------------------------------------
 
@@ -236,17 +219,19 @@ class AboutScreen(a: LauncherActivity) : Screen(a) {
     private var page = 0
     override fun build(): View = with(k) {
         fun web(n: String, url: String) = button(n, filled = false, trailing = R.drawable.ic_out, spread = true, size = if (m.narrow) 14 else 16) { a.launch(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.size(MATCH, m.tap)
-        val app = col(m.gap, text("Inklination is a home screen for e-ink tablets that opens your BookOrbit library, with KOReader built in for reading.", 17, lines = 9),
+        val app = col(m.gap, text("Inklination is a home screen for e-ink tablets that opens your BookOrbit library, with a reader of its own.", 17, lines = 9),
             text("Version ${a.packageManager.getPackageInfo(a.packageName, 0).versionName}", 16, bold = true),
             text("Free software under the GNU Affero General Public License, version 3, without warranty. You may use, study, share and change it.", 15, lines = 8),
             web("Inklination source code", "https://github.com/sglewis100/inklination"))
-        // The wording here is set by koreader-plugin/ADDITIONAL_TERMS.md. Keep it, and keep the date current.
+        // The wording here is set by BookOrbit's ADDITIONAL_TERMS.md, in app/assets/reader. Keep it, and keep the date current.
         val orbit = col(m.gap, web("Powered by BookOrbit", "https://github.com/bookorbit/bookorbit"),
             text("Copyright (C) 2025-2026 neon.\nAdditional copyright is held by the respective BookOrbit contributors.\nOriginal project: https://github.com/bookorbit/bookorbit", 15, lines = 8))
         val terms = col(m.gap, text("Licensed under the GNU Affero General Public License, version 3 only, with additional terms. This software is provided without warranty. You may redistribute and modify it under those terms.", 15, lines = 10),
-            text("This is a modified version of BookOrbit and is not an official BookOrbit release. Modified 23 December 2026.", 15, bold = true, lines = 6))
-        val others = col(m.gap, web("KOReader", "https://github.com/koreader/koreader"),
-            text("Includes a modified version of KOReader, changed 23 December 2026, under the GNU Affero General Public License, version 3.", 15, lines = 8),
+            text("This is a modified version of BookOrbit and is not an official BookOrbit release. Modified 24 December 2026.", 15, bold = true, lines = 6))
+        val others = col(m.gap, head("Also inside"),
+            text("foliate-js by John Factotum, which lays out books. MIT License. Changed by BookOrbit and for Inklination.", 15, lines = 5),
+            text("MuPDF by Artifex Software, which shows PDF files. GNU Affero General Public License, version 3.", 15, lines = 5),
+            text("zip.js by Gildas Lormeau (BSD License) and fflate by Arjun Barrett (MIT License), which unpack books. noble-hashes by Paul Miller (MIT License).", 15, lines = 5),
             text("Text is set in Noto Serif and Noto Sans, under the SIL Open Font License.", 15, lines = 4))
         col(m.gap, header(), flow({ page }, { page = it; redraw() }, listOf(app, orbit, terms, others)).fillH())
     }
@@ -317,10 +302,6 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
     private var busy: String? = null
     private var said: String? = null
     private var found = false
-    private var sync: Api.Sync? = null
-
-    override fun open() { if (Api.signedIn) checkSync() }
-    private fun checkSync() { said = null; work({ Api.setUpSync() }, { said = it; redraw() }) { sync = it; redraw() } }
     private fun fail(s: String) { busy = null; found = false; said = s; redraw() }
 
     private fun test() {
@@ -334,7 +315,7 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
         if (how == 1 && secret.isBlank()) return fail("Enter an API key.")
         busy = "Signing in"; said = null; redraw()
         work({ if (how == 0) Api.signIn(address, name.trim(), secret) else Api.signInWithKey(address, secret) }, ::fail) {
-            secret = ""; busy = null; redraw(); checkSync()
+            secret = ""; busy = null; redraw()
         }
     }
 
@@ -345,15 +326,8 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
             override fun onTextChanged(s: CharSequence, b: Int, c: Int, n: Int) {}
         })
         if (last) { e.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            e.setOnEditorActionListener { _, _, _ -> if (Api.signedIn) connect() else enter(); true } }
+            e.setOnEditorActionListener { _, _, _ -> enter(); true } }
     }
-
-    private fun trySync(what: String, run: () -> Unit) {
-        if (busy != null) return
-        a.hideKeyboard(); busy = what; said = null; redraw()
-        work(run, { busy = null; said = it; redraw() }) { busy = null; secret = ""; sync = Api.Sync.READY; redraw() }
-    }
-    private fun connect() { val s = secret; trySync("Connecting") { Api.connectSync(s) } }
 
     override fun build(): View = with(k) {
         val top = row(m.s(12), iconButton(R.drawable.ic_prev, "Back") { a.back() }, title(if (m.narrow) "Server" else "BookOrbit server").weight()).size(MATCH, m.tap)
@@ -361,19 +335,11 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
         val hidden = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         if (Api.signedIn) {
             fun fact(l: String, v: String) = col(0, row(m.s(12), text(l, 16), text(v, 16, bold = true).weight().apply { gravity = Gravity.END }).size(MATCH, m.s(50)), line(1f))
-            val ask = if (sync != Api.Sync.NEEDS_PASSWORD) null else {
-                val (e, v) = field("KOReader password", secret, hidden); watch(e, true) { secret = it }
-                col(m.s(10), text("BookOrbit could not hand over the KOReader login \"${Prefs.sp.getString("koUser", "")}\". Enter its password once to sync.", 15, lines = 5), v,
-                    (busy ?: said)?.let { text(it, 15, bold = true, lines = 3) }, button("Turn on sync") { connect() }.size(MATCH, m.tap),
-                    button("Make a new password", filled = false) { trySync("Making a new password") { Api.replaceSyncPassword() } }.size(MATCH, m.tap),
-                    text("A new password stops syncing on your other KOReader devices until you enter it there.", 14, lines = 2))
-            }
+            val left = Journal.all().count { it.waiting }
             return@with col(m.gap, top, col(0, line(), fact("Server", Api.server.substringAfter("://")), fact("Signed in as", Api.user), fact("Last sync", Prefs.lastSync.ifEmpty { "Not yet" }),
-                fact("Reading progress", when (sync) { null -> if (said == null) "Checking" else "Not connected"; Api.Sync.READY -> "Syncs"; Api.Sync.NEEDS_PASSWORD -> "Needs a password"; Api.Sync.OFF -> "Turned off in BookOrbit"; else -> "Not allowed for this account" })),
-                if (sync == Api.Sync.READY) Prefs.sp.getString("koPass", null)?.let { col(0, fact("KOReader login", Prefs.sp.getString("koUser", "")!!), fact("KOReader password", it), k.gapH(m.s(8)),
-                    text("For KOReader on another device. Inklination does not need them.", 14, lines = 2)) } else null,
-                ask, if (ask == null) said?.let { text(it, 15, lines = 3) } else null,
-                button("Sign out", filled = false) { work({ Api.signOut() }) { sync = null; address = Prefs.sp.getString("server", "") ?: ""; redraw() } }.size(MATCH, m.tap),
+                fact("Reading and notes", if (Sync.busy) "Syncing" else if (left == 0) "Synced" else if (left == 1) "1 book to send" else "$left books to send")),
+                button("Sync now") { Sync.rest { a.runOnUiThread { redraw() } }; redraw() }.size(MATCH, m.tap),
+                button("Sign out", filled = false) { work({ Api.signOut() }) { address = Prefs.sp.getString("server", "") ?: ""; redraw() } }.size(MATCH, m.tap),
                 text("Downloaded books stay on this device.", 15, lines = 2))
         }
         val (ae, av) = field("Server address", address, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, "https://books.example.com")

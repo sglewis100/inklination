@@ -8,7 +8,6 @@ import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import java.io.File
-import org.koreader.launcher.R
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -284,4 +283,38 @@ class Kit(val c: Context, val m: Metrics) {
         }
         return e to col(m.s(6), text(label, bold = true), e)
     }
+}
+
+/** Lays sections down the page and starts a new page whenever the next one would not fit. */
+internal fun Kit.flow(at: () -> Int, turn: (Int) -> Unit, use: (Pager) -> Unit, sections: List<View>): View {
+    return Fill(c) { w, h ->
+        val hs = sections.map { it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)); it.layoutParams?.height?.takeIf { x -> x > 0 } ?: it.measuredHeight }
+        val gap = (m.gap * 1.25f).toInt()
+        val out = ArrayList<MutableList<View>>()
+        fun pack(room: Int) { out.clear(); var used = 0; for ((i, s) in sections.withIndex()) { if (out.isEmpty() || used + gap + hs[i] > room) { out.add(ArrayList()); used = hs[i] } else used += gap + hs[i]; out.last().add(s) } }
+        pack(h)
+        if (out.size > 1) pack(h - m.tap - m.gap)
+        val n = out.size
+        val page = at().coerceIn(0, n - 1)
+        for (s in sections) (s.parent as? android.view.ViewGroup)?.removeView(s)
+        val p = object : Pager { override fun prev() { if (page > 0) turn(page - 1) }; override fun next() { if (page < n - 1) turn(page + 1) } }
+        use(p)
+        col(0, col(gap, *out[page].toTypedArray()).fillH(), if (n > 1) pager("Page ${page + 1} of $n", null, p, page > 0, page < n - 1) else null)
+    }
+}
+
+/**
+ * Holds the focus while nothing else does. Without one, Android takes the first press of a page button after a touch for itself,
+ * to choose something to focus, and the page does not turn.
+ */
+@SuppressLint("ViewConstructor")
+class Rest(root: FrameLayout) : View(root.context) {
+    init {
+        isFocusable = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        root.addView(this, 0, FrameLayout.LayoutParams(1, 1))
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, new -> if (new == null) take() }
+        take()
+    }
+    private fun take() { post { if (rootView.findFocus() == null) requestFocus() } }
 }

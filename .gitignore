@@ -5,3 +5,7 @@ __pycache__/
 *.apk
 *.keystore
 *.jks
+build/
+.gradle/
+local.properties
+.kotlin/

@@ -11,7 +11,7 @@
 
 Inklination is a home screen for e-ink tablets. Press Home and you see the book you are reading, how far in you are and
 what comes next, all from your own [BookOrbit](https://github.com/bookorbit/bookorbit) server. Tap once and the book
-opens in [KOReader](https://github.com/koreader/koreader), which is built in, so there is nothing else to install.
+opens in Inklination's own reader, so there is nothing else to install.
 
 It is made for e-ink: high contrast, large buttons, pages instead of scrolling, and no animations.
 
@@ -41,10 +41,26 @@ book's page shows its community ratings.
 
 ![Reading history, and the notebook](docs/images/records.png)
 
+### A reader made for e-ink
+
+Opens EPUB, Kindle (MOBI, AZW3), FB2, PDF, CBZ and TXT. Books with copy protection cannot be opened.
+
+- **Mark what matters.** Highlight, underline, squiggly underline or strike out in BookOrbit's ten colors, and add notes.
+  On black-and-white screens a small letter shows which color is which.
+- **Look words up** in StarDict dictionaries you add, without a connection, or online if you allow it.
+- **Set it your way.** Font, size, weight, spacing, hyphenation and all four margins, for every book or just one. Use the
+  fonts on your BookOrbit server, those on the tablet, or font files of your own.
+- **Status bars you fill yourself**, top and bottom, with 24 things to choose from, such as time left in the chapter.
+- **Find your way** with contents, bookmarks, search, footnotes that open over the page, and a way back after every link.
+- **PDF and comics** can be zoomed, have their margins trimmed, and be shown two pages at a time or from right to left.
+- Turn pages by tapping, swiping or with buttons, and choose how often the screen is cleared.
+
+![Highlighting, text settings and status bars](docs/images/reader.png)
+
 ### Reading that stays in sync
 
-KOReader's full reader is included, with its fonts, layout and dictionary options. Progress, highlights and reading time go
-back to BookOrbit when you close a book, so you can carry on from the same page on another device.
+Your place, highlights, notes, bookmarks and reading time go to BookOrbit. Without a connection they wait on the tablet
+and are sent later. If you read further on another device, Inklination asks which place you want.
 
 ### Statistics worth looking at
 
@@ -78,7 +94,9 @@ Show your reading statistics, the cover of your current book or a picture of you
 
 ## What you need
 
-- An Android tablet with a 64-bit ARM processor and Android 11 or newer. There is no 32-bit download yet.
+- An Android tablet with an ARM processor and Android 11 or newer. 32-bit tablets are supported but untested.
+- Android System WebView 90 or newer for books other than PDF and CBZ. Most tablets have it; an old one can be updated in
+  the Play Store.
 - A [BookOrbit](https://github.com/bookorbit/bookorbit) server the tablet can reach, and an account on it. Inklination
   was written against BookOrbit 3.13.
 
@@ -92,8 +110,8 @@ Show your reading statistics, the cover of your current book or a picture of you
 ## Good to know
 
 - **Uninstalling removes downloaded books.** They live in the app's own folder. Your library on the server is not touched.
-- **Your password is not stored.** The app keeps the session's tokens in private storage, and connects
-  KOReader's syncing for you, using your account's KOReader login or making one.
+- **Your password is not stored.** The app keeps the session's tokens in private storage, and
+  nothing else.
 - **Some of BookOrbit stays in BookOrbit.** It keeps a few features, such as the reading journal, for its official apps.
   The notebook here has your highlights and their notes. Requests need an account that is allowed to make them.
 - **It asks for no storage permission**, and has no ads or tracking.
@@ -101,14 +119,16 @@ Show your reading statistics, the cover of your current book or a picture of you
 ## License
 
 Inklination is free software under the GNU AGPL, version 3, in [LICENSE](LICENSE). Anyone given the app is
-entitled to its full source: this repository, plus KOReader at the commit named in [docs/BUILDING.md](docs/BUILDING.md).
+entitled to its full source: this repository, plus MuPDF as named in [docs/BUILDING.md](docs/BUILDING.md).
 
-- **BookOrbit**, whose KOReader plugin is in `koreader-plugin/`: Powered by [BookOrbit](https://github.com/bookorbit/bookorbit).
+- **BookOrbit**, whose copy of foliate-js is in `app/assets/reader/foliate/`: Powered by [BookOrbit](https://github.com/bookorbit/bookorbit).
   Copyright (C) 2025-2026 neon. Additional copyright is held by the respective BookOrbit contributors. Licensed under
-  the AGPL, version 3 only, with the additional terms in `koreader-plugin/ADDITIONAL_TERMS.md`.
-  This is a modified version of BookOrbit and is not an official BookOrbit release. The copy here is as published at
-  BookOrbit commit `4bd897d`; `patch_koreader.py` changes how it signs in and updates (23 December 2026).
-- **KOReader** is not included here. It is downloaded when building, under the AGPL, version 3, and changed by
-  `patch_koreader.py` and, on a Mac, `patches/koreader-base-macos.patch` (23 December 2026).
+  the AGPL, version 3 only, with the additional terms in `app/assets/reader/ADDITIONAL_TERMS.md`.
+  This is a modified version of BookOrbit and is not an official BookOrbit release. The files are from BookOrbit commit
+  `4bd897d`; `epubcfi.js`, `overlayer.js`, `paginator.js` and `view.js` were changed (24 December 2026).
+- **[foliate-js](https://github.com/johnfactotum/foliate-js)**: Copyright (c) 2022 John Factotum, MIT License.
+- **[MuPDF](https://mupdf.com)**: Copyright Artifex Software, AGPL, version 3. Downloaded when building.
+- **zip.js** (BSD License) and **fflate** (MIT License), in `app/assets/reader/foliate/vendor/NOTICES.txt`, and
+  **noble-hashes** (MIT License), in `sha1.js` there.
 - **Noto Sans and Noto Serif** in `app/assets/fonts/`: Copyright 2015 Google Inc., SIL Open Font License 1.1, in
   `OFL.txt`.

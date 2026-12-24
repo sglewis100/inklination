@@ -2,39 +2,32 @@
 
 ## How it fits together
 
-- `app/` is the launcher: plain Kotlin and Android views, no other libraries. `Ui.kt` holds the theme, sizing and view
-  builders; `Api.kt` the server client; `Screens.kt` home, library, search, adding books and apps; `Records.kt` history, notebook,
-  requests and the screen, download and home settings; `More.kt` statistics,
-  settings, color picker and server sign-in; `LockArt.kt` the lock screen pictures.
-- `koreader-plugin/` is BookOrbit's own KOReader plugin, which syncs progress, highlights and reading time.
-- `patch_koreader.py` puts both into a KOReader source tree and makes the few changes KOReader needs. It stops if
-  KOReader's code no longer looks as expected.
-- KOReader runs in its own process. When a book is closed the home screen comes forward and KOReader finishes syncing
-  behind it.
+- `app/java/` is plain Kotlin and Android views. `Ui.kt` holds the theme, sizing and view builders; `Api.kt` the server
+  client; `Screens.kt` home, library, search, adding books and apps; `Records.kt` history, notebook, requests and the screen,
+  download and home settings; `More.kt` statistics, settings, color picker and server sign-in; `LockArt.kt` the lock
+  screen pictures.
+- `Reader.kt` is the reader: it opens books, turns pages, keeps your place and draws the status bars. `Panels.kt` is
+  everything that opens over a page. `Look.kt` holds text settings, colors and fonts, and `Dict.kt` the dictionaries.
+- EPUB, MOBI, AZW3, FB2 and TXT are laid out by `app/assets/reader/` in Android's WebView: `reader.js` talks to the app,
+  `text.js` makes chapters of plain text, and `foliate/` is BookOrbit's copy of foliate-js. The page can load nothing
+  from the network; the app answers all of its requests.
+- `Paper.kt` shows PDF, through MuPDF, and CBZ.
+- `Journal.kt` keeps each book's place, highlights, bookmarks and reading time on the tablet and exchanges them with
+  BookOrbit. Changes made without a connection wait there.
 - The app is built for Android 11 to 14 (`minSdk` 30, `targetSdk` 34). Android warns when an app targets a much older version.
-- The orientation and keep-awake settings reach KOReader through `koreader/inklination_screen.txt`.
 - BookOrbit marks some of its API as only for its official apps (`docs/APP_ATTESTATION.md` there). Inklination does not use it.
-- Books and KOReader's data live in the app's own folder, `Android/data/org.inklination.launcher/files`. No storage
-  permission is needed, but **uninstalling the app removes downloaded books**.
-- The server password is never stored. The session's tokens are kept in private app storage. The KOReader plugin signs
-  in with a login of its own, kept in `koreader/bookorbit_provision.lua`.
-  When the account already has a KOReader login, the launcher takes its key from the ready-made plugin download that
-  BookOrbit gives a signed-in account (`/koreader/plugin-package`), and asks for the password only if that fails.
-  A password the launcher made or was given is kept in private storage, to show it for use on another device.
+- Books live in the app's own folder, `Android/data/org.inklination.launcher/files`. No storage permission is needed, but
+  **uninstalling the app removes downloaded books**.
+- The server password is never stored. The session's tokens are kept in private app storage.
 
 ## Building
 
-Developed against KOReader commit `92295af`. Needs KOReader's build tools, JDK 17, the Android SDK (platform 34,
-build-tools 34.0.0) and NDK 23.2.8568313. The KOReader folder's path must have no spaces.
+Needs JDK 17 and the Android SDK (platform 34, build-tools 34.0.0), with `ANDROID_HOME` set. Then:
 
-    git clone https://github.com/koreader/koreader && cd koreader
-    git checkout 92295af && git submodule update --init --recursive
-    git -C base apply /path/to/patches/koreader-base-macos.patch    # on a Mac only
-    ./kodev build android-arm64
-    /path/to/build.sh "$PWD" arm64
+    ./build.sh
 
-The finished app is written to `dist/`. The 32-bit version (`arm`) cannot be built on a Mac, because LuaJIT's 32-bit
-build has to run a 32-bit program on the computer doing the building; use Linux with 32-bit support.
+The finished app is written to `dist/`. It holds MuPDF 1.28.5 (`com.artifex.mupdf:fitz`, from maven.ghostscript.com) for
+64-bit and 32-bit ARM. Its source is at https://mupdf.com/releases.
 
 The app is signed with this computer's Android debug key (`~/.android/debug.keystore`). Keep that file: Android only
 installs an update over an app signed with the same key.

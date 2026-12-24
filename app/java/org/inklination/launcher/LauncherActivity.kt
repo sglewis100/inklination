@@ -14,7 +14,6 @@ import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import org.koreader.launcher.R
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -63,7 +62,7 @@ class LauncherActivity : Activity() {
     private var resumed = false
     /** A home screen drawn without a connection is filled in as soon as there is one. */
     private val online = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(n: Network) { main.postDelayed({ (current as? HomeScreen)?.let { if (it.offline && !isDestroyed) it.open() } }, 3000) }
+        override fun onAvailable(n: Network) { Sync.rest(); main.postDelayed({ (current as? HomeScreen)?.let { if (it.offline && !isDestroyed) it.open() } }, 3000) }
     }
     val current: Screen? get() = stack.lastOrNull()
 
@@ -89,12 +88,13 @@ class LauncherActivity : Activity() {
         })
         root = Fill(this) { w, h -> kit = Kit(this, Metrics(w, h, resources.displayMetrics.density)); frame() }
         root.setBackgroundColor(WHITE)
-        setContentView(root)
+        val all = android.widget.FrameLayout(this).apply { addView(root, android.widget.FrameLayout.LayoutParams(MATCH, MATCH)) }
+        setContentView(all)
+        Rest(all)
         @Suppress("DEPRECATION", "UNCHECKED_CAST")
         val kept = lastNonConfigurationInstance as? List<Screen>
         if (kept.isNullOrEmpty()) go(HomeScreen(this), clear = true) else { kept.forEach { it.a = this }; stack.addAll(kept); show() }
-        // Sync that could not be set up at sign-in, or whose key has changed since, is put right quietly.
-        whenStored { applyScreen(); show(); if (saved == null) work({ if (Api.signedIn) Api.setUpSync() }, {}) {} }
+        whenStored { applyScreen(); show(); if (saved == null) { find(intent); work({ leftovers() }, {}) {} } }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(online)
         Downloads.changed = { val c = current; if (c is BookScreen && resumed) c.arrived(); if (c is AddScreen || c is AddListScreen || c is BookScreen || c is SearchScreen || c is HomeScreen) show() }
     }
@@ -103,7 +103,19 @@ class LauncherActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onRetainNonConfigurationInstance(): Any = ArrayList(stack)
 
-    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); if (i?.hasCategory(Intent.CATEGORY_HOME) == true && current !is HomeScreen) go(HomeScreen(this), clear = true) }
+    override fun onNewIntent(i: Intent?) {
+        super.onNewIntent(i)
+        if (i?.hasExtra("find") == true) find(i) else if (i?.hasCategory(Intent.CATEGORY_HOME) == true && current !is HomeScreen) go(HomeScreen(this), clear = true)
+    }
+    /** Shows the book that the reader wants to go on with. */
+    private fun find(i: Intent?) { val id = i?.getIntExtra("find", 0) ?: 0; if (id != 0) go(FindScreen(this, id, "Home")) }
+
+    /** Until version 0.2 this app came with KOReader, whose program files and login are of no use any more. Its settings folder stays. */
+    private fun leftovers() {
+        if (File(filesDir, "reader.lua").exists()) filesDir.listFiles()?.forEach { it.deleteRecursively() }
+        File(getExternalFilesDir(null), "koreader/bookorbit_provision.lua").delete()
+        Prefs.sp.edit().remove("koUser").remove("koPass").remove("koKey").apply()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -111,6 +123,7 @@ class LauncherActivity : Activity() {
         if (seen) { (current as? HomeScreen)?.open(); show() }
         seen = true
         resumed = true
+        Sync.rest()
         tidy()
         LockArt.update(this)
     }
@@ -123,7 +136,7 @@ class LauncherActivity : Activity() {
 
     override fun onPause() { resumed = false; super.onPause() }
 
-    /** KOReader is still syncing when it hands back to this screen, so a second look follows. */
+    /** What was read may still be on its way to the server when a book is closed so a second look follows. */
     private fun tidy() {
         if (!Prefs.tidy) return
         val look = Runnable { if (resumed) work({ Local.tidy(this) }, {}) { if (it > 0) show() } }
@@ -136,7 +149,6 @@ class LauncherActivity : Activity() {
         val turn = when (Prefs.turn) { "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE; else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         if (requestedOrientation != turn) requestedOrientation = turn
         if (Prefs.awake == "always") window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        Prefs.tellReader()
     }
 
     override fun onDestroy() { Downloads.changed = null; getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online); pool.shutdown(); super.onDestroy() }

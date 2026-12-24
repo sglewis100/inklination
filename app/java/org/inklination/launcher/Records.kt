@@ -8,7 +8,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
-import org.koreader.launcher.R
 import java.util.*
 import kotlin.math.max
 
@@ -338,7 +337,7 @@ class OptionsScreen(a: LauncherActivity) : Screen(a) {
         fun switch(name: String, about: String, on: Boolean, set: (Boolean) -> Unit) = row(m.s(12), col(m.s(3), text(name, 16, bold = true, lines = 2), text(about, 14, lines = 3)).weight(),
             segments(listOf("Off", "On"), if (on) 1 else 0, small) { set(it == 1); redraw() }.size(m.s(116), m.tap).also { it.contentDescription = name })
         val parts = listOf(
-            choice("Screen orientation", "Applies to books too. Automatic follows the tablet, and leaves books to KOReader's own setting.",
+            choice("Screen orientation", "Applies to books too. Automatic follows the tablet.",
                 listOf("auto" to "Automatic", "portrait" to "Portrait", "landscape" to "Landscape"), Prefs.turn) { Prefs.turn = it },
             choice("Keep screen on", "Always includes this home screen and uses more battery.",
                 listOf("off" to "Off", "reading" to if (m.narrow) "Reading" else "While reading", "always" to "Always"), Prefs.awake) { Prefs.awake = it },

@@ -8,8 +8,7 @@ import java.io.File
 import kotlin.reflect.KProperty
 
 /**
- * Settings and private folders. KOReader empties the app's `files` folder whenever it installs a new
- * version of itself, so nothing of ours may be kept there: folders come from getDir instead.
+ * Settings and private folders.
  */
 @SuppressLint("StaticFieldLeak")
 object Prefs {
@@ -23,7 +22,7 @@ object Prefs {
     }
 
     fun dir(name: String): File = app.getDir("bo_$name", Context.MODE_PRIVATE)
-    /** Where books and KOReader's own data live. App folder on shared storage, so no permission is needed. */
+    /** Where books live. App folder on shared storage, so no permission is needed. */
     fun shared(name: String): File = File(app.getExternalFilesDir(null) ?: dir("shared"), name).apply { mkdirs() }
 
     private class Str(val k: String, val d: String) {
@@ -66,12 +65,29 @@ object Prefs {
     /** The day "Discover unread" was last dealt, so it keeps still for a day. */
     var dealt by Str("dealt", "")
 
-    /** The parts of these that KOReader, in its own process, has to know. */
-    fun tellReader() {
-        val turned = when (turn) { "portrait" -> 0; "landscape" -> 1; else -> -1 }
-        try { File(shared("koreader"), "inklination_screen.txt").writeText("$turned ${if (awake == "off") 0 else 1}\n") }
-        catch (e: java.io.IOException) { android.util.Log.w("Inklination", "screen settings not saved for KOReader") }
-    }
+    // The reader
+    /** Whose reading records are in use, kept after signing out so that downloaded books keep their places. */
+    var account by Str("account", "")
+    var look by Str("look", "{}")
+    var today by Str("today", "")
+    var goal by Num("goal", 20)
+    /** "sides", "right", "left" or "none". */
+    var taps by Str("taps", "sides")
+    var swipe by Flag("swipe", true)
+    var volume by Flag("volume", true)
+    var flip by Flag("flip", false)
+    /** The screen is cleared after this many pages; 0 is never. */
+    var flash by Num("flash", 10)
+    var tags by Flag("tags", true)
+    var online by Flag("online", false)
+    var inkColor by Str("inkColor", "#FACC15")
+    var inkStyle by Str("inkStyle", "highlight")
+    var topBar by Flag("topBar", true)
+    var bottomBar by Flag("bottomBar", true)
+    var topFields by Str("topFields", "title,,clock")
+    var bottomFields by Str("bottomFields", "chapterLeft,,percent")
+    /** "top", "bottom" or "none". */
+    var barLine by Str("barLine", "bottom")
 
     var recent: List<String>
         get() = JSONArray(sp.getString("recent", "[]")).let { a -> List(a.length()) { a.getString(it) } }
