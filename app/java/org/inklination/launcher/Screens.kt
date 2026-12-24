@@ -242,7 +242,7 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
             val room = h - m.tap - m.gap
             val head = m.s(16) * 3 / 2 + m.s(9)
             val sideways = m.wpx > m.hpx
-            // The first page: the current book, today's figures, and as many shelves of covers as still fit.
+            // The first page: the current book, today's figures, and as many sections as still fit, in the chosen order.
             val start: LinearLayout = when {
                 now != null -> col(m.gap, hero(now), if (Api.signedIn) null else message("You are signed out of BookOrbit. Books on this device still open.", "Sign in") { a.go(ServerScreen(a)) }, figures())
                 parts.isEmpty() -> col(m.gap, title("Nothing open yet"), message(if (offline) "The server could not be reached, and no books are saved on this device." else "Pick something from your library to start reading.",
@@ -252,8 +252,14 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
             start.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             val left = room - start.measuredHeight - m.gap
             val fits = when { left < head + m.px(96) -> 0; else -> max(1, (left + m.gap) / (head + m.px(150) + m.gap)) }
-            val first = parts.filter { it.first.key != "stats" && it.first.key != "quotes" }.take(fits)
-            val rest = parts - first.toSet()
+            fun share(n: Int) = (left - m.gap * (n - 1)) / n
+            // Covers shrink to the room there is, but figures and passages need a certain height. With fewer sections each gets more.
+            fun fit(p: Pair<Section, (Int, Int) -> View>, h: Int) = p.first.key != "stats" && p.first.key != "quotes" || p.second(w, h).let {
+                it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)); it.measuredHeight <= h }
+            var most = min(fits, parts.size)
+            while (most > 0 && !parts.take(most).all { fit(it, share(most)) }) most--
+            val first = parts.take(most)
+            val rest = parts.drop(most)
             // The pages after it: equal slots, tall enough for four covers across with their titles.
             val cover = ((w - 3 * m.s(12)) / 4).coerceAtMost(m.px(150)) * 3 / 2
             val slots = max(1, (room + m.gap) / (head + min(cover, m.px(210)) + m.gap))
@@ -268,7 +274,7 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
             val top = row(m.s(if (m.narrow) 8 else 12), text(date, bold = true).weight(), said?.let { text(it) }, if (n > 1) text("${page + 1} of $n") else null,
                 if (n > 1) turn(R.drawable.ic_up, "Previous page", page > 0) { p.prev() } else null, if (n > 1) turn(R.drawable.ic_down, "Next page", page < n - 1) { p.next() } else null, find).size(MATCH, m.tap)
             val body = if (page == 0) {
-                val each = if (first.isEmpty()) 0 else (left - m.gap * (first.size - 1)) / first.size
+                val each = if (first.isEmpty()) 0 else share(first.size)
                 col(m.gap, start, *first.map { (_, make) -> make(w, each).size(MATCH, each) }.toTypedArray())
             } else {
                 val each = (room - m.gap * (slots - 1)) / slots
