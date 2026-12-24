@@ -6,6 +6,8 @@
     <!-- The home screen lists the apps on the tablet. -->
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <!-- Bigme's sleep screen, to tell its owners where to find it. -->
+        <package android:name="com.xrz.standby" />
     </queries>
 
     <application

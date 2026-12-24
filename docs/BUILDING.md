@@ -4,8 +4,9 @@
 
 - `app/java/` is plain Kotlin and Android views. `Ui.kt` holds the theme, sizing and view builders; `Api.kt` the server
   client; `Screens.kt` home, library, search, adding books and apps; `Records.kt` history, notebook, requests and the screen,
-  download and home settings; `More.kt` statistics, settings, color picker and server sign-in; `LockArt.kt` the lock
-  screen pictures, and `Asleep.kt` the screen that shows them when the tablet wakes.
+  download and home settings; `More.kt` statistics, settings, color picker and server sign-in; `LockArt.kt` the sleep
+  screen pictures, which go to `Pictures/Inklination/sleep.png` for the tablet's own settings, and `Asleep.kt` an optional
+  screen that shows them when the tablet wakes.
 - `Reader.kt` is the reader: it opens books, turns pages, keeps your place and draws the status bars. `Panels.kt` is
   everything that opens over a page. `Look.kt` holds text settings, colors and fonts, and `Dict.kt` the dictionaries.
 - EPUB, MOBI, AZW3, FB2 and TXT are laid out by `app/assets/reader/` in Android's WebView: `reader.js` talks to the app,

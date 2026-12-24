@@ -18,13 +18,15 @@ import java.util.Date
 @SuppressLint("StaticFieldLeak")
 object Asleep {
     private var on = false
+    /** Android 11 does not let even the home app open a screen once the tablet is off. */
+    val works = android.os.Build.VERSION.SDK_INT >= 31
     fun watch(c: Context) {
-        if (on) return
+        if (on || !works) return
         on = true
         // Android only tells receivers that a running app has registered about the screen.
         c.applicationContext.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                if (Prefs.lock == "off") return
+                if (Prefs.lock == "off" || !Prefs.greet) return
                 try { c.startActivity(Intent(c, AsleepActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION)) }
                 catch (e: RuntimeException) { android.util.Log.w("Inklination", "lock screen not shown: ${e.javaClass.simpleName}") }
             }
@@ -33,7 +35,7 @@ object Asleep {
 }
 
 /**
- * The lock screen: the chosen picture with the time and the battery. It lies over Android's own, which many
+ * A lock screen for those who turn it on: the chosen picture with the time and the battery. It lies over Android's own, which many
  * e-ink tablets draw without the wallpaper. A tap, a swipe or a page button goes on, and asks for the PIN if there is one.
  */
 class AsleepActivity : Activity() {
@@ -96,10 +98,8 @@ class AsleepActivity : Activity() {
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val g = Canvas(out); g.drawColor(WHITE)
             shown = LockArt.stamp()
-            // The statistics leave their top empty for a clock, which is below them here.
-            val lift = if (Prefs.lock == "stats") h / 4 else 0
-            val b = try { LockArt.draw(Prefs.lock, w, h + lift, false) } catch (e: RuntimeException) { null }
-            if (b != null) g.drawBitmap(b, 0f, -lift.toFloat(), null) else LockArt.scene(g, w.toFloat(), h.toFloat())
+            val b = try { LockArt.whole(Prefs.lock, w, h) } catch (e: RuntimeException) { null }
+            if (b != null) g.drawBitmap(b, 0f, 0f, null) else LockArt.scene(g, w.toFloat(), h.toFloat())
             return out
         }
         override fun onDraw(g: Canvas) {

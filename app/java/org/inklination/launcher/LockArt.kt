@@ -38,7 +38,7 @@ object LockArt {
      * Null when there is nothing to show yet, such as statistics before the first sync. With [clock], the
      * middle stays empty for the large clock Android 12 and later draw there.
      */
-    fun draw(kind: String, w: Int, h: Int, clock: Boolean): Bitmap? {
+    fun draw(kind: String, w: Int, h: Int, clock: Boolean, day: String = "read today"): Bitmap? {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val g = Canvas(bmp)
         g.drawColor(WHITE)
@@ -72,7 +72,7 @@ object LockArt {
                 } else {
                     // Older lock screens put their clock near the top, so the figures start below it.
                     put(Days.time(s.today), pad, h * .37f, w * .15f, Theme.display)
-                    put("read today", pad, h * .37f + w * .06f, w * .042f, Theme.sans)
+                    put(day, pad, h * .37f + w * .06f, w * .042f, Theme.sans)
                     put("$days in a row", pad, h * .9f, w * .05f, Theme.display)
                 }
                 val week = s.lastDays(7)
@@ -94,14 +94,14 @@ object LockArt {
     }
 
     /** Says what the picture shows; as long as it stays the same, so does the picture. */
-    fun stamp(): String = "4|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
+    fun stamp(): String = "5|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
         "wallpaper" -> File(Prefs.dir("pictures"), "lock").lastModified().toString()
         "cover" -> "${Prefs.lastOpened}/${Local.book(Prefs.lastOpened)?.let { Covers.have(it) }}"
         "stats" -> ReadingStats.cached()?.let { "${(it.today + 30) / 60}/${it.streak}/${Days.key(Days.today())}" } ?: ""
         else -> ""
     }
 
-    /** Hands the chosen picture to Android as well, for lock screens that show one. Only when it would look different. */
+    /** Renews the picture file and hands the picture to Android, for lock screens that show one. Only when it would look different. */
     fun update(a: Context, told: (Boolean) -> Unit = {}) {
         if (Prefs.lock == "off") return
         val c = a.applicationContext
@@ -124,28 +124,49 @@ object LockArt {
         // A cover that could not be had earlier is asked for again.
         if (Prefs.lock == "cover") Local.book(Prefs.lastOpened)?.let { if (!Covers.have(it)) Covers.bitmap(it, max(421, d.widthPixels)) }
         val s = stamp()
-        if (s == Prefs.lockShown) return true
+        if (s == Prefs.lockShown && kept(a)) return true
+        keep(a)
         val b = draw(Prefs.lock, d.widthPixels, d.heightPixels, true) ?: return false
-        // Our own lock screen shows it whether or not the tablet takes it here.
         try { WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK) } catch (e: Exception) { android.util.Log.w("Inklination", "lock picture not taken: ${e.javaClass.simpleName}") }
         Prefs.lockShown = s
         return true
     }
 
-    /** Saves the picture where a device's own "sleep screen" setting can find it. */
-    fun export(a: LauncherActivity) {
-        a.work({
-            val d = a.resources.displayMetrics
-            val b = draw(if (Prefs.lock == "off") "wallpaper" else Prefs.lock, d.widthPixels, d.heightPixels, false) ?: throw ApiError(0, "There is nothing to draw yet. Open a book first.")
-            val v = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "inklination-sleep-${System.currentTimeMillis()}.png")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Inklination")
-            }
-            val u = a.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: throw IOException("no store")
-            a.contentResolver.openOutputStream(u)!!.use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }, { a.toast(it) }) { a.toast("Saved to Pictures/Inklination.") }
+    /** The picture as it fills a whole screen that is not used for anything else. */
+    fun whole(kind: String, w: Int, h: Int, day: String = "read today"): Bitmap? {
+        // The statistics leave their top empty for a clock.
+        val lift = if (kind == "stats") h / 4 else 0
+        val b = draw(kind, w, h + lift, false, day) ?: return null
+        return if (lift == 0) b else Bitmap.createBitmap(b, 0, lift, w, h)
     }
+
+    /**
+     * Most e-ink tablets draw a picture of their own while they sleep, and no app can be on the screen then. Their settings
+     * can be given a picture file though, and this one always keeps its place and name, so that it has to be chosen only once.
+     */
+    const val FILE = "sleep.png"
+    const val ALBUM = "Inklination"
+    private fun keep(a: Context) {
+        val size = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        a.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealSize(size)
+        val w = minOf(size.x, size.y); val h = max(size.x, size.y)
+        // It is looked at for hours, maybe past midnight, so it names the day.
+        val day = "read " + java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEEMMMMd"), java.util.Locale.getDefault()).format(java.util.Date())
+        val b = whole(Prefs.lock, w, h, day) ?: return
+        // Written in one go, so that the tablet does not find half a picture.
+        val png = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        fun write(u: android.net.Uri) = (a.contentResolver.openOutputStream(u, "wt") ?: throw IOException("no store")).use { it.write(png) }
+        if (Prefs.sleepFile != "") try { return write(android.net.Uri.parse(Prefs.sleepFile)) } catch (e: Exception) { Prefs.sleepFile = "" }
+        val u = a.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, FILE)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/$ALBUM")
+        }) ?: throw IOException("no store")
+        write(u)
+        Prefs.sleepFile = u.toString()
+    }
+    private fun kept(a: Context) = Prefs.sleepFile != "" && try { a.contentResolver.openFileDescriptor(android.net.Uri.parse(Prefs.sleepFile), "r")?.use { it.statSize > 0 } == true } catch (e: Exception) { false }
 }
 
 /** Reading time by day, from the server's calendar. */

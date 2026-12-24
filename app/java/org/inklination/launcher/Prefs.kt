@@ -46,6 +46,10 @@ object Prefs {
     var background by Str("background", "none")
     var lock by Str("lock", "off")
     var lockShown by Str("lockShown", "")
+    /** The picture file that the tablet's own sleep screen can show. */
+    var sleepFile by Str("sleepFile", "")
+    /** Whether Inklination puts a lock screen of its own up when the tablet wakes. */
+    var greet by Flag("greet", false)
     var sort by Str("sort", "lastReadAt")
     var sortDesc by Flag("sortDesc", true)
     var lastOpened by Num("lastOpened", 0)

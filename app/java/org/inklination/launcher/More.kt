@@ -177,12 +177,10 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
                 g.drawRect(m.px(1).toFloat(), m.px(1).toFloat(), w - m.px(1), h - m.px(1), Paint().apply { style = Paint.Style.STROKE; strokeWidth = m.px(2).toFloat() })
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(tw, th).apply { gravity = Gravity.CENTER } }
-        val home = a.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == a.packageName
-        val lock = col(m.s(9), between(head("Lock screen"), button(if (m.narrow) "Save picture" else "Save as picture", filled = false, size = if (m.narrow) 13 else 14) { LockArt.export(a) }),
+        val lock = col(m.s(9), between(head("Sleep screen"), if (Prefs.lock == "off") null else button("Set up", size = if (m.narrow) 13 else 14) { a.go(SleepScreen(a)) }),
             grid(4, gx, gx, listOf("off" to "System", "wallpaper" to if (m.narrow) "Picture" else "Wallpaper", "stats" to "Stats", "cover" to "Cover").map { (key, n) ->
                 option(Prefs.lock == key, lh, n, { if (key == "wallpaper") a.pick("image/*") { save(it[0], "lock"); lock(key) } else lock(key) }, mini(key), text(n, small, bold = true).apply { gravity = Gravity.CENTER }) }, lh),
-            if (home) null else text("Android only allows this for the home app. Choose Inklination under Home app, on the first page of these settings.", 14, bold = true, lines = 4),
-            text("Shown when the tablet is woken. Some tablets have a picture of their own while they sleep: save one here, then choose it in Android settings.", 14, lines = 4))
+            text(if (Prefs.lock == "off") "Show a picture, your statistics or the current book's cover while the tablet sleeps." else "Your tablet has to be told once to show this while it sleeps: tap Set up.", 14, lines = 4))
 
         fun link(n: String, icon: Int, on: () -> Unit) = button(n, filled = false, trailing = icon, spread = true, size = if (m.narrow) 14 else 16) { on() }
         val links = grid(2, gx, gx, listOf(link(if (m.narrow) "Server" else "BookOrbit server", R.drawable.ic_next) { a.go(ServerScreen(a)) }, link("Android settings", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_SETTINGS)) },
@@ -195,7 +193,7 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
         Prefs.lock = key
         Prefs.lockShown = ""
         redraw()
-        if (key != "off") LockArt.update(a) { ok -> a.toast(if (ok) "Lock the tablet and wake it to see this." else if (key == "cover") "Open a book first, then its cover can be shown." else if (key == "stats") "There are no reading statistics to show yet." else "This device did not accept the picture.") }
+        if (key != "off") LockArt.update(a) { ok -> a.toast(if (ok) "Saved. Set up shows how your tablet can use it." else if (key == "cover") "Open a book first, then its cover can be shown." else if (key == "stats") "There are no reading statistics to show yet." else "This device did not accept the picture.") }
     }
 
     private fun save(u: android.net.Uri, name: String) = try { a.copy(u, File(Prefs.dir("pictures"), name)) } catch (e: Exception) { a.toast("That picture could not be opened.") }
@@ -365,5 +363,28 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
         }
         col(m.gap, top, at, open, state, segments(listOf("Password", "API key"), how) { how = it; secret = ""; said = null; redraw() }, fields,
             button("Sign in", h = m.s(56), size = 18) { if (busy == null) enter() }.size(MATCH, m.s(56)))
+    }
+}
+
+/** How the tablet's own sleep screen is made to show the chosen picture. */
+class SleepScreen(a: LauncherActivity) : Screen(a) {
+    override val tab = "Settings"
+    private var page = 0
+    private val bigme = a.packageManager.getLaunchIntentForPackage("com.xrz.standby")
+    private val isBigme = bigme != null || a.packageManager.resolveContentProvider("com.xrz.LogoProvider", 0) != null
+    override fun open() = LockArt.update(a)
+
+    override fun build(): View = with(k) {
+        val file = "\u201c${LockArt.ALBUM}\u201d"
+        val steps = if (isBigme) listOf("Open Bigme\u2019s ScreenSaver app" + if (bigme != null) " with the button below." else ". It is among the tablet\u2019s apps or settings.", "Choose Picture, then Single image.", "Add an image, open the album $file and pick the picture in it.", "Press the power button to check.")
+            else listOf("Open the tablet\u2019s settings and find its sleep, standby or screensaver picture.", "Choose a picture of your own: the one in the album $file, under Pictures.", "Press the power button to check.")
+        val list = col(m.s(12), text("The tablet draws its own picture while it sleeps. Do this once and it shows yours. Inklination then keeps that picture up to date.", 16, lines = 6),
+            *steps.mapIndexed { i, s -> row(m.s(12), text("${i + 1}", 22, bold = true, font = Theme.display).apply { minWidth = m.s(20) }, text(s, 16, lines = 4).weight()) }.toTypedArray(),
+            button(if (bigme != null) "Open ScreenSaver" else "Android settings", trailing = R.drawable.ic_out) { a.launch(bigme ?: Intent(Settings.ACTION_SETTINGS)) })
+        val home = a.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == a.packageName
+        val greet = row(m.s(12), col(m.s(3), text("Also when it wakes", 16, bold = true, lines = 2),
+            text("Shows it with the time and battery until you tap." + if (home) "" else " Only works when Inklination is the home app.", 14, lines = 4)).weight(),
+            segments(listOf("Off", "On"), if (Prefs.greet) 1 else 0, if (m.narrow) 13 else 15) { Prefs.greet = it == 1; redraw() }.size(m.s(116), m.tap).also { it.contentDescription = "Also when it wakes" })
+        col(m.gap, row(m.s(12), iconButton(R.drawable.ic_prev, "Back") { a.back() }, title("Sleep screen").weight()).size(MATCH, m.tap), flow({ page }, { page = it; redraw() }, listOfNotNull(list, if (Asleep.works) greet else null)).fillH())
     }
 }

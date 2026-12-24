@@ -84,13 +84,13 @@ every screen.
 Lock the orientation, keep the screen on, and decide whether books may be downloaded or uploaded over mobile data. Books
 can download by themselves when you open them, and leave the tablet once you have finished them.
 
-### A lock screen for readers
+### A sleep screen for readers
 
-Wake your tablet to your reading statistics, the cover of your current book or a picture of your own, with the time and
-battery below. The cover changes when you open a book, and the statistics follow along as you read. A tap, a swipe or a page button goes on. Android only allows this for the home app, so set Inklination as
-yours. Some tablets show a picture of their own while they sleep; you can save one here to choose in their settings.
+Let your tablet sleep with your reading statistics, the cover of your current book or a picture of your own on the screen.
+The cover changes when you open a book, and the statistics follow along as you read. E-ink tablets draw their sleep screen
+themselves, so you choose Inklination's picture once in the tablet's settings; **Set up** in Inklination shows how.
 
-![Lock screens with statistics and a book cover](docs/images/lock.png)
+![Sleep screens with statistics and a book cover](docs/images/lock.png)
 
 <sub>Screenshots are from a virtual tablet with a sample library of public-domain books.</sub>
 
