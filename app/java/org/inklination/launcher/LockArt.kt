@@ -3,12 +3,14 @@ package org.inklination.launcher
 import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ContentValues
+import android.content.Context
 import android.graphics.*
 import android.os.Build
 import android.provider.MediaStore
 import android.text.TextPaint
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.max
 import java.io.IOException
 
 /**
@@ -47,7 +49,7 @@ object LockArt {
             "wallpaper" -> Backdrop.decode(File(Prefs.dir("pictures"), "lock"), w)?.let { Covers.crop(g, it, fw, fh) } ?: scene(g, fw, fh)
             "cover" -> {
                 val b = Local.book(Prefs.lastOpened) ?: return null
-                val c = Covers.bitmap(b, w)
+                val c = Covers.bitmap(b, w) ?: Covers.small(b, w)
                 if (c != null) Covers.whole(g, c, fw, fh, if (split) ZOOM else 1f) else Covers.drawPlain(g, b, fw, fh)
             }
             "stats" -> {
@@ -91,26 +93,43 @@ object LockArt {
         return bmp
     }
 
-    private fun stamp(): String = "4|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
+    /** Says what the picture shows; as long as it stays the same, so does the picture. */
+    fun stamp(): String = "4|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
         "wallpaper" -> File(Prefs.dir("pictures"), "lock").lastModified().toString()
-        "cover" -> "${Prefs.lastOpened}"
-        "stats" -> ReadingStats.cached()?.let { "${it.today}/${it.streak}/${Days.key(Days.today())}" } ?: ""
+        "cover" -> "${Prefs.lastOpened}/${Local.book(Prefs.lastOpened)?.let { Covers.have(it) }}"
+        "stats" -> ReadingStats.cached()?.let { "${(it.today + 30) / 60}/${it.streak}/${Days.key(Days.today())}" } ?: ""
         else -> ""
     }
 
     /** Hands the chosen picture to Android as well, for lock screens that show one. Only when it would look different. */
-    fun update(a: LauncherActivity, told: (Boolean) -> Unit = {}) {
+    fun update(a: Context, told: (Boolean) -> Unit = {}) {
         if (Prefs.lock == "off") return
-        a.work({
-            val s = stamp()
-            if (s == Prefs.lockShown) return@work true
-            val d = a.resources.displayMetrics
-            val b = draw(Prefs.lock, d.widthPixels, d.heightPixels, true) ?: return@work false
-            // Our own lock screen shows it whether or not the tablet takes it here.
-            try { WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK) } catch (e: Exception) { android.util.Log.w("Inklination", "lock picture not taken: ${e.javaClass.simpleName}") }
-            Prefs.lockShown = s
-            true
-        }, { told(false) }, told)
+        val c = a.applicationContext
+        pool.execute {
+            val ok = try { hand(c) } catch (e: Exception) { android.util.Log.w("Inklination", "lock picture failed: ${e.javaClass.simpleName}"); false }
+            main.post { told(ok) }
+        }
+    }
+    /** The same with BookOrbit's newest statistics, which have what was read on other devices too. */
+    fun refresh(a: Context) {
+        if (Prefs.lock != "stats" || !Api.signedIn) return
+        val c = a.applicationContext
+        pool.execute { try { Api.fetch(ReadingStats.PATH); hand(c) } catch (e: Exception) { android.util.Log.w("Inklination", "statistics not refreshed: ${e.javaClass.simpleName}") } }
+    }
+    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun hand(a: Context): Boolean {
+        val d = a.resources.displayMetrics
+        // A cover that could not be had earlier is asked for again.
+        if (Prefs.lock == "cover") Local.book(Prefs.lastOpened)?.let { if (!Covers.have(it)) Covers.bitmap(it, max(421, d.widthPixels)) }
+        val s = stamp()
+        if (s == Prefs.lockShown) return true
+        val b = draw(Prefs.lock, d.widthPixels, d.heightPixels, true) ?: return false
+        // Our own lock screen shows it whether or not the tablet takes it here.
+        try { WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK) } catch (e: Exception) { android.util.Log.w("Inklination", "lock picture not taken: ${e.javaClass.simpleName}") }
+        Prefs.lockShown = s
+        return true
     }
 
     /** Saves the picture where a device's own "sleep screen" setting can find it. */
@@ -132,7 +151,12 @@ object LockArt {
 /** Reading time by day, from the server's calendar. */
 class ReadingStats(json: String) {
     val days = HashMap<String, Int>()
-    init { for (o in JSONObject(json).getJSONArray("days").objects()) days[o.getString("day")] = o.optInt("readingSeconds") }
+    init {
+        for (o in JSONObject(json).getJSONArray("days").objects()) days[o.getString("day")] = o.optInt("readingSeconds")
+        // Reading that has not been sent yet, or was sent since the last answer, counts at once.
+        val more = Today.missing()
+        if (more > 0) Days.key(Days.today()).let { days[it] = (days[it] ?: 0) + more }
+    }
     val today get() = days[Days.key(Days.today())] ?: 0
     /** Days in a row with reading. Today only counts against it once the day is over. */
     val streak: Int get() {

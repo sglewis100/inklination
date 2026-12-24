@@ -38,7 +38,7 @@ object Asleep {
  */
 class AsleepActivity : Activity() {
     private lateinit var face: Face
-    private val ticks = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = face.invalidate() }
+    private val ticks = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { face.check(); face.invalidate() } }
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -48,6 +48,8 @@ class AsleepActivity : Activity() {
         setContentView(face)
         registerReceiver(ticks, IntentFilter().apply { addAction(Intent.ACTION_TIME_TICK); addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_BATTERY_CHANGED) })
     }
+    /** The tablet may have slept past midnight, or been read on elsewhere. */
+    override fun onStart() { super.onStart(); face.check() }
     override fun onNewIntent(i: Intent?) { super.onNewIntent(i); face.renew() }
     override fun onDestroy() { if (::face.isInitialized) unregisterReceiver(ticks); super.onDestroy() }
     override fun onWindowFocusChanged(has: Boolean) {
@@ -86,11 +88,14 @@ class AsleepActivity : Activity() {
             else if (e.actionMasked == MotionEvent.ACTION_UP) from?.let { if (Math.hypot((e.x - it.x).toDouble(), (e.y - it.y).toDouble()) > 40 * resources.displayMetrics.density) { from = null; wake(); return true } }
             return super.onTouchEvent(e)
         }
+        private var shown = ""
         fun renew() { art = null; invalidate() }
+        fun check() { if (art != null && shown != LockArt.stamp()) renew() }
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); renew() }
         private fun draw(w: Int, h: Int): Bitmap {
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val g = Canvas(out); g.drawColor(WHITE)
+            shown = LockArt.stamp()
             // The statistics leave their top empty for a clock, which is below them here.
             val lift = if (Prefs.lock == "stats") h / 4 else 0
             val b = try { LockArt.draw(Prefs.lock, w, h + lift, false) } catch (e: RuntimeException) { null }

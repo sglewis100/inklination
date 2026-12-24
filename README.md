@@ -87,7 +87,7 @@ can download by themselves when you open them, and leave the tablet once you hav
 ### A lock screen for readers
 
 Wake your tablet to your reading statistics, the cover of your current book or a picture of your own, with the time and
-battery below. A tap, a swipe or a page button goes on. Android only allows this for the home app, so set Inklination as
+battery below. The cover changes when you open a book, and the statistics follow along as you read. A tap, a swipe or a page button goes on. Android only allows this for the home app, so set Inklination as
 yours. Some tablets show a picture of their own while they sleep; you can save one here to choose in their settings.
 
 ![Lock screens with statistics and a book cover](docs/images/lock.png)

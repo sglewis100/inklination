@@ -155,7 +155,7 @@ object Sync {
     private fun times(j: Journal) {
         while (true) {
             val t = synchronized(j) { j.times.firstOrNull() } ?: return
-            attempt { Api.post("/books/files/${t.getInt("file")}/sessions", t.getJSONObject("body")) }
+            synchronized(Today.turn) { if (attempt { Api.post("/books/files/${t.getInt("file")}/sessions", t.getJSONObject("body")) }) Today.sent(t.getJSONObject("body")) }
             synchronized(j) { j.times.remove(t); j.save() }
         }
     }
@@ -263,7 +263,7 @@ class Timer(private val j: Journal, private val file: Int, private val part: () 
     private var id = ""
     private var from = 0L
     private var ran = 0L
-    private var since = 0L
+    @Volatile private var since = 0L
     private var last = 0L
     private var first = 0f
     private val quiet = 5 * 60_000L
@@ -274,16 +274,24 @@ class Timer(private val j: Journal, private val file: Int, private val part: () 
         if (since != 0L && now - last > quiet) stop()
         if (since == 0L) { id = UUID.randomUUID().toString(); from = System.currentTimeMillis(); ran = 0; since = now; first = part() }
         last = now
+        running = this
     }
 
     /** Milliseconds read since the book was opened or taken up again. */
     fun session(): Long = if (since == 0L) 0 else min(android.os.SystemClock.elapsedRealtime(), last + quiet) - since
     private fun min(a: Long, b: Long) = if (a < b) a else b
 
+    companion object {
+        /** The one of the book that is being read, if any. */
+        @Volatile var running: Timer? = null
+            private set
+    }
+
     fun stop() {
         if (since == 0L) return
         val ms = session()
         since = 0L
+        if (running === this) running = null
         if (ms < 10_000) return
         val end = part()
         Today.add((ms / 1000).toInt())
@@ -296,6 +304,20 @@ class Timer(private val j: Journal, private val file: Int, private val part: () 
 
 /** Seconds read on this tablet today. */
 object Today {
+    /** Held while reading time is sent or the statistics are asked for, so that no time is counted twice. */
+    val turn = Any()
+    // Versions before 0.2.2 did not count what was sent: take it that all of it was.
+    init { if (Prefs.todaySent == "") { val s = Prefs.today.ifBlank { "0 0" }; Prefs.todaySent = s; Prefs.todayKnown = s } }
+    private fun of(s: String): Int = s.split(" ").let { if (it[0] == Days.key(Days.today())) it.getOrNull(1)?.toIntOrNull() ?: 0 else 0 }
+    /** Keeps count of the part BookOrbit has been told about. */
+    @Synchronized fun sent(body: JSONObject) {
+        val end = try { Instant.parse(body.optString("endedAt")).toEpochMilli() - Api.skew } catch (e: java.time.DateTimeException) { return }
+        if (java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(end)) == Days.key(Days.today())) Prefs.todaySent = "${Days.key(Days.today())} ${of(Prefs.todaySent) + body.optInt("durationSeconds")}"
+    }
+    /** To be called right before BookOrbit is asked for its statistics, which hold what it was told until then. */
+    fun counting(): String = "${Days.key(Days.today())} ${of(Prefs.todaySent)}"
+    /** What was read here that the statistics saved last do not have yet, with the book that is open now. */
+    fun missing(): Int = (seconds() + ((Timer.running?.session() ?: 0L) / 1000).toInt() - of(Prefs.todayKnown)).coerceAtLeast(0)
     fun seconds(): Int = Prefs.today.split(" ").let { if (it[0] == Days.key(Days.today())) it.getOrNull(1)?.toIntOrNull() ?: 0 else 0 }
     fun add(s: Int) { Prefs.today = "${Days.key(Days.today())} ${seconds() + s}" }
 }

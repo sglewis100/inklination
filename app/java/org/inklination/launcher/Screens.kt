@@ -172,7 +172,8 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
     }
 
     override fun open() {
-        if (!Api.signedIn) return
+        // Signed out, what was read here since still counts.
+        if (!Api.signedIn) { stats = stats?.let { ReadingStats.cached() }; return }
         val lost = offline
         offline = false
         recall()

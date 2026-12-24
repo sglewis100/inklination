@@ -170,6 +170,7 @@ object Api {
     /** The last answer to the same request, for drawing at once and for reading offline. */
     fun cached(path: String, body: JSONObject? = null): String? = cacheFile(path, body).takeIf { it.exists() }?.readText()
     fun fetch(path: String, body: JSONObject? = null): String {
+        if (path == ReadingStats.PATH) return synchronized(Today.turn) { get(path).also { cacheFile(path, body).writeText(it); Prefs.todayKnown = Today.counting() } }
         val r = if (body == null) get(path) else post(path, body)
         cacheFile(path, body).writeText(r)
         return r

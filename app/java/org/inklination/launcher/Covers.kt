@@ -39,6 +39,7 @@ object Covers {
         if (b.cover == null) return null
         val large = w > 420
         val f = File(file(b).path + if (large) "-l" else "")
+        if (!f.exists() && Looper.myLooper() == Looper.getMainLooper()) return null
         if (!f.exists()) try {
             Api.download("/books/${b.id}/" + if (large) "cover" else "thumbnail", f)
             trim()
@@ -46,6 +47,11 @@ object Covers {
         f.setLastModified(System.currentTimeMillis())
         return decode(f, w) ?: run { f.delete(); null }
     }
+
+    /** Whether the full cover is on the tablet. */
+    fun have(b: Book) = b.cover != null && File(file(b).path + "-l").exists()
+    /** The small one, if it is on the tablet. */
+    fun small(b: Book, w: Int): Bitmap? = if (b.cover == null) null else file(b).takeIf { it.exists() }?.let { decode(it, w) }
 
     private fun trim() {
         val all = Prefs.dir("covers").listFiles()?.sortedByDescending { it.lastModified() } ?: return
@@ -74,6 +80,7 @@ object Covers {
         @Suppress("DEPRECATION")
         fun lay(s: String) = StaticLayout(s, t, width, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
         while (b.title.split(' ').any { t.measureText(it) > width } && t.textSize > w * .07f) t.textSize *= .93f
+        while (lay(b.title).height > h * .62f && t.textSize > w * .05f) t.textSize *= .93f
         g.save(); g.translate(pad, pad); g.clipRect(0f, 0f, width.toFloat(), h * .62f); lay(b.title).draw(g); g.restore()
         t.typeface = Theme.sans; t.textSize = w * .08f
         val a = lay(b.author)

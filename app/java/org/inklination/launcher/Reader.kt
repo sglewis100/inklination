@@ -617,12 +617,16 @@ class ReaderActivity : Activity(), PaperView.Listener {
         super.onWindowFocusChanged(has)
         if (has) window.insetsController?.let { it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; it.hide(WindowInsets.Type.systemBars()) }
     }
-    override fun onResume() { super.onResume(); if (::timer.isInitialized && shown) { timer.touch(); turned = SystemClock.elapsedRealtime(); bars() } }
+    /** Keeps the lock screen's picture current while a book is open: its cover, and every quarter of an hour what was read. */
+    private val picture = object : Runnable { override fun run() { LockArt.update(this@ReaderActivity); main.postDelayed(this, 15 * 60_000L) } }
+    override fun onResume() { super.onResume(); main.removeCallbacks(picture); if (::timer.isInitialized) main.postDelayed(picture, 3000); if (::timer.isInitialized && shown) { timer.touch(); turned = SystemClock.elapsedRealtime(); bars() } }
     override fun onPause() {
         super.onPause()
         if (!::timer.isInitialized) return
-        timer.stop(); main.removeCallbacks(tell)
-        j.save(); Sync.book(b.id)
+        timer.stop(); main.removeCallbacks(tell); main.removeCallbacks(picture)
+        j.save(); LockArt.update(this)
+        val c = applicationContext
+        Sync.book(b.id) { if (it) LockArt.refresh(c) }
     }
     override fun onDestroy() {
         if (::holder.isInitialized) { unregisterReceiver(ticks); main.removeCallbacksAndMessages(null); web?.let { holder.removeView(it); it.destroy() }; paper?.close() ?: sheets?.close() }

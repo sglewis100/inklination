@@ -70,6 +70,9 @@ object Prefs {
     var account by Str("account", "")
     var look by Str("look", "{}")
     var today by Str("today", "")
+    /** Of today's reading here: what BookOrbit was told, and what of that the saved statistics hold. */
+    var todaySent by Str("todaySent", "")
+    var todayKnown by Str("todayKnown", "")
     var goal by Num("goal", 20)
     /** "sides", "right", "left" or "none". */
     var taps by Str("taps", "sides")
