@@ -191,11 +191,31 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
                 if (s.key == "discover") { val day = Days.key(Days.today()); if (Prefs.dealt == day && Api.cached(s.path) != null) continue; Prefs.dealt = day }
                 ask(s.path, s.body)
             }
+            try { if (newer()) changed = true } catch (e: ApiError) { if (e.code !in listOf(400, 403, 404)) throw e }
             ask(ReadingStats.PATH)
             ask(FinishedBooks.path())
             Prefs.lastSync = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date())
             changed
         }, { offline = true; redraw() }) { if (it || lost) { recall(); redraw(); LockArt.update(a) } }
+    }
+
+    /**
+     * Whether BookOrbit's current book was read elsewhere since a book was last open here. Its order alone does not tell:
+     * the list may be older than what this tablet is just sending, and a book opened without turning a page is not in it.
+     * Blocks. True when the answer is a new one.
+     */
+    private fun newer(): Boolean {
+        val top = Api.cached(Sections.all().first { it.first.key == "continue" }.first.path!!)?.let { Book.cards(JSONObject(it).getJSONArray("books")).firstOrNull() }
+        val opened = Prefs.openedAt
+        val id = if (top == null || top.id == Prefs.lastOpened || top.fileId == 0) 0 else {
+            val at = JSONObject(Api.get("/reading-progress?fileId=${top.fileId}")).getJSONArray("items").objects().firstOrNull()?.let { Place.time(it) } ?: ""
+            val ms = try { java.time.Instant.parse(at).toEpochMilli() - Api.skew } catch (e: java.time.DateTimeException) { 0L }
+            if (ms > opened) top.id else 0
+        }
+        // A book may have been opened while this was asked.
+        if (id == Prefs.elsewhere || opened != Prefs.openedAt) return false
+        Prefs.elsewhere = id
+        return true
     }
 
     private fun up(now: Book): List<Book> =
@@ -210,8 +230,9 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
     }
 
     override fun build(): View = with(k) {
-        val last = Local.book(Prefs.lastOpened)?.takeIf { b -> !b.finished && reading.none { it.id == b.id } }
-        val now = last ?: reading.firstOrNull() ?: Local.all().firstOrNull { !it.finished } ?: Local.all().firstOrNull()
+        val other = reading.firstOrNull { it.id == Prefs.elsewhere }
+        val last = Local.book(Prefs.lastOpened)?.takeIf { b -> (!b.finished || Prefs.again == b.id) && !Local.ended(b) }
+        val now = other ?: last ?: reading.firstOrNull() ?: Local.all().firstOrNull { !it.finished } ?: Local.all().firstOrNull()
         val find = iconButton(R.drawable.ic_search, "Search") { a.go(SearchScreen(a)) }
         if (!Api.signedIn && now == null) return@with col(m.gap, row(0, Space(a).weight(), find).size(MATCH, m.tap), title("Welcome to Inklination", lines = 2),
             message("Connect to your BookOrbit server to see your library here.", "Connect to a server") { a.go(ServerScreen(a)) })

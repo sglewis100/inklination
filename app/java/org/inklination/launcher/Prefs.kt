@@ -53,6 +53,12 @@ object Prefs {
     var sort by Str("sort", "lastReadAt")
     var sortDesc by Flag("sortDesc", true)
     var lastOpened by Num("lastOpened", 0)
+    /** When that book was last open here, in milliseconds. */
+    var openedAt: Long get() = sp.getLong("openedAt", 0L); set(v) { sp.edit().putLong("openedAt", v).apply() }
+    /** That book, if it already counted as finished when it was opened: it is being read again. */
+    var again by Num("again", 0)
+    /** A book that was read on another device after that, or 0. */
+    var elsewhere by Num("elsewhere", 0)
     var lastSync by Str("lastSync", "")
 
     /** "auto", "portrait" or "landscape". */

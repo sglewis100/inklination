@@ -73,7 +73,7 @@ object Local {
     /** How far this book has been read, on this tablet if it was opened here. */
     fun progress(b: Book): Float? = (if (Journal.exists(b.id)) Journal.of(b.id).place?.part else null)
         ?: old(b)?.let { Regex("\\[\"percent_finished\"\\]\\s*=\\s*([0-9.eE-]+)").find(it)?.groupValues?.get(1)?.toFloatOrNull() } ?: b.progress
-    private fun ended(b: Book) = Journal.exists(b.id) && Journal.of(b.id).finished || old(b)?.contains(Regex("\\[\"status\"\\]\\s*=\\s*\"complete\"")) == true
+    fun ended(b: Book) = Journal.exists(b.id) && Journal.of(b.id).finished || old(b)?.contains(Regex("\\[\"status\"\\]\\s*=\\s*\"complete\"")) == true
 
     private var loaded = false
     /** Reads the list of books unless that was done already. */

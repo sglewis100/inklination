@@ -153,7 +153,7 @@ class ReaderActivity : Activity(), PaperView.Listener {
         if (book == null || f == null) { toast("That book is not on this device."); finish(); return }
         b = book; file = f; j = Journal.of(id); look = Look.of(j)
         timer = Timer(j, b.fileId) { now.part }
-        Prefs.lastOpened = id
+        Prefs.lastOpened = id; Prefs.openedAt = System.currentTimeMillis(); Prefs.again = if (b.finished) id else 0; Prefs.elsewhere = 0
         requestedOrientation = when (Prefs.turn) { "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE; else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         if (Prefs.awake != "off") window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         topBar = BarView(this, true); bottomBar = BarView(this, false)
@@ -624,6 +624,7 @@ class ReaderActivity : Activity(), PaperView.Listener {
         super.onPause()
         if (!::timer.isInitialized) return
         timer.stop(); main.removeCallbacks(tell); main.removeCallbacks(picture)
+        Prefs.openedAt = System.currentTimeMillis()
         j.save(); LockArt.update(this)
         val c = applicationContext
         Sync.book(b.id) { if (it) LockArt.refresh(c) }
