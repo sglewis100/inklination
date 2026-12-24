@@ -31,6 +31,21 @@ object LockArt {
         g.restore()
     }
 
+    /** Android 12 and later enlarge the lock screen's picture by this much, which cuts off its edges. */
+    private const val ZOOM = 1.1f
+
+    /** The whole cover, on the average color of its own edges. */
+    private fun whole(g: Canvas, c: Bitmap, w: Float, h: Float, zoom: Float) {
+        var red = 0L; var green = 0L; var blue = 0L; var n = 0
+        fun add(x: Int, y: Int) { val p = c.getPixel(x, y); red += Color.red(p); green += Color.green(p); blue += Color.blue(p); n++ }
+        for (i in 0 until 50) { val y = i * (c.height - 1) / 49; add(0, y); add(c.width - 1, y); val x = i * (c.width - 1) / 49; add(x, 0); add(x, c.height - 1) }
+        g.drawColor(Theme.tone(Color.rgb((red / n).toInt(), (green / n).toInt(), (blue / n).toInt())))
+        val k = minOf(w / c.width, h / c.height) / zoom
+        g.save(); g.translate((w - c.width * k) / 2, (h - c.height * k) / 2)
+        Covers.crop(g, c, c.width * k, c.height * k)
+        g.restore()
+    }
+
     /**
      * Null when there is nothing to show yet, such as statistics before the first sync. With [clock], the
      * middle stays empty for the large clock Android 12 and later draw there.
@@ -39,6 +54,7 @@ object LockArt {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val g = Canvas(bmp)
         g.drawColor(WHITE)
+        val split = clock && Build.VERSION.SDK_INT >= 31
         val fw = w.toFloat()
         val fh = h.toFloat()
         when (kind) {
@@ -46,20 +62,25 @@ object LockArt {
             "cover" -> {
                 val b = Local.book(Prefs.lastOpened) ?: return null
                 val c = Covers.bitmap(b, w)
-                if (c != null) Covers.crop(g, c, fw, fh) else Covers.drawPlain(g, b, fw, fh)
+                if (c != null) whole(g, c, fw, fh, if (split) ZOOM else 1f) else Covers.drawPlain(g, b, fw, fh)
             }
             "stats" -> {
                 val s = ReadingStats.cached() ?: return null
-                val pad = w * .08f
+                val pad = w * if (split) .11f else .08f
                 val t = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = BLACK }
                 fun put(str: String, x: Float, y: Float, size: Float, f: Typeface, center: Boolean = false) { t.typeface = f; t.textSize = size; t.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT; g.drawText(str, x, y, t) }
-                val split = clock && Build.VERSION.SDK_INT >= 31
                 val days = if (s.streak == 1) "1 day" else "${s.streak} days"
                 if (split) {
-                    put(Days.time(s.today), pad, h * .24f, w * .1f, Theme.display)
+                    // Both figures share one line, so long ones make the type smaller.
+                    val time = Days.time(s.today)
+                    t.typeface = Theme.display; t.textSize = w * .09f
+                    val size = t.textSize * minOf(1f, (w - 2 * pad - w * .06f) / (t.measureText(time) + t.measureText(days)))
+                    t.textSize = size
+                    val right = minOf(w * .56f, w - pad - t.measureText(days))
+                    put(time, pad, h * .24f, size, Theme.display)
                     put("read today", pad, h * .24f + w * .06f, w * .042f, Theme.sans)
-                    put(days, w * .56f, h * .24f, w * .1f, Theme.display)
-                    put("in a row", w * .56f, h * .24f + w * .06f, w * .042f, Theme.sans)
+                    put(days, right, h * .24f, size, Theme.display)
+                    put("in a row", right, h * .24f + w * .06f, w * .042f, Theme.sans)
                 } else {
                     // Older lock screens put their clock near the top, so the figures start below it.
                     put(Days.time(s.today), pad, h * .37f, w * .15f, Theme.display)
@@ -84,7 +105,7 @@ object LockArt {
         return bmp
     }
 
-    private fun stamp(): String = "2|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
+    private fun stamp(): String = "3|" + Prefs.lock + "|" + Prefs.color + "|" + when (Prefs.lock) {
         "wallpaper" -> File(Prefs.dir("pictures"), "lock").lastModified().toString()
         "cover" -> "${Prefs.lastOpened}"
         "stats" -> ReadingStats.cached()?.let { "${it.today}/${it.streak}/${Days.key(Days.today())}" } ?: ""
