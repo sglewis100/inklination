@@ -67,6 +67,25 @@ export class Overlayer {
     }
     return []
   }
+  /** The mark under a finger: one that is hit, or else the closest, so that thin lines and the small label can be tapped too. */
+  near(x, y) {
+    let best = null
+    let least = Infinity
+    for (const [key, { rects, options, range }] of Array.from(this.#map.entries()).reverse()) {
+      if (!options?.style) continue
+      const end = rects[rects.length - 1]
+      const boxes = rects.map((r) => [r.left, r.top, r.right, r.bottom, 7])
+      if (end && (options.tag || options.note)) boxes.push([end.right, end.top - 8, end.right + 7 * ((options.tag?.length ?? 0) + (options.note ? 1 : 0)) + 5, end.top + 6, 14])
+      for (const [l, t, r, b, reach] of boxes) {
+        const far = Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - b))
+        if (far <= reach && far < least) {
+          least = far
+          best = { key, range }
+        }
+      }
+    }
+    return best
+  }
   static underline(rects, options = {}) {
     const { color = 'red', width: strokeWidth = 2, writingMode } = options
     const g = createSVGElement('g')

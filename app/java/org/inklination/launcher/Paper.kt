@@ -102,6 +102,28 @@ class Pdf(f: File, password: String?) : Sheets() {
     }
 
     /** A page's text positions start at its box, those that are saved at its top left corner. */
+    /** The marks that share words with [p], the stretch they cover together, and whether a single mark holds all of it. */
+    class Around(val over: List<Mark>, val whole: Picked?, val one: Boolean)
+    fun around(i: Int, p: Picked?, first: Mark?, marks: List<Mark>): Around {
+        fun near(a: List<RectF>, b: List<RectF>) = a.any { x -> b.any { y -> min(x.right, y.right) - max(x.left, y.left) > 1f && min(x.bottom, y.bottom) - max(x.top, y.top) > .4f * min(x.height(), y.height()) } }
+        fun ends(l: List<RectF>) = PointF(l.first().left + .5f, l.first().centerY()) to PointF(l.last().right - .5f, l.last().centerY())
+        val here = marks.filter { it.pdf?.optInt("page") == i && it.rects().isNotEmpty() }
+        val hits = ArrayList<Mark>(); first?.let { hits.add(it) }
+        var all = p?.rects ?: first?.rects() ?: return Around(emptyList(), null, false)
+        var whole = p
+        while (true) {
+            val more = here.filter { it !in hits && near(all, it.rects()) }
+            if (more.isEmpty() && whole != null) break
+            hits.addAll(more)
+            // Of all stretches from one start to one end, the longest is the one that holds them all.
+            val l = (hits.map { it.rects() } + listOfNotNull(p?.rects)).map { ends(it) }
+            val w = l.flatMap { a -> l.mapNotNull { b -> pick(i, a.first, b.second) } }.maxByOrNull { it.text.length } ?: break
+            whole = w; all = w.rects
+            if (more.isEmpty()) break
+        }
+        val only = hits.singleOrNull()
+        return Around(hits, whole, only != null && (whole == null || ends(only.rects()).let { pick(i, it.first, it.second) }.let { it == null || it.text.length >= whole.text.length }))
+    }
     private fun PdfPoint.out(i: Int) = page(i).bounds.let { PdfPoint(x + it.x0, y + it.y0) }
     class Picked(val page: Int, val text: String, val rects: List<RectF>)
     fun pick(i: Int, a: PointF, b: PointF): Picked? {
@@ -214,6 +236,8 @@ class Comic(f: File) : Sheets() {
     }
 }
 
+private fun Mark.rects(): List<RectF> = pdf?.optJSONArray("rects")?.objects()?.map { val l = it.optDouble("x").toFloat(); val t = it.optDouble("y").toFloat(); RectF(l, t, l + it.optDouble("width").toFloat(), t + it.optDouble("height").toFloat()) } ?: emptyList()
+
 /** Shows [Sheets]: one or two at a time, whole or by the screenful, and larger when pinched. */
 @SuppressLint("ViewConstructor")
 class PaperView(c: Context, private val book: Sheets, private var look: Look, private val on: Listener) : View(c) {
@@ -222,8 +246,8 @@ class PaperView(c: Context, private val book: Sheets, private var look: Look, pr
         fun swipe(left: Boolean)
         fun moved(index: Int, last: Int, end: Boolean)
         fun link(to: String)
-        fun mark(m: Mark, top: Float, bottom: Float)
-        fun picked(p: Pdf.Picked, top: Float, bottom: Float)
+        fun mark(a: Pdf.Around, top: Float, bottom: Float)
+        fun picked(p: Pdf.Picked, a: Pdf.Around, top: Float, bottom: Float)
         fun unpicked()
         fun ends()
     }
@@ -341,7 +365,6 @@ class PaperView(c: Context, private val book: Sheets, private var look: Look, pr
     private var focus = PointF(0f, 0f)
 
     private fun Sheet.onScreen(r: RectF) = RectF(x + (r.left - part.left) * scale, y + (r.top - part.top) * scale, x + (r.right - part.left) * scale, y + (r.bottom - part.top) * scale)
-    private fun rects(m: Mark): List<RectF> = m.pdf?.optJSONArray("rects")?.objects()?.map { val l = it.optDouble("x").toFloat(); val t = it.optDouble("y").toFloat(); RectF(l, t, l + it.optDouble("width").toFloat(), t + it.optDouble("height").toFloat()) } ?: emptyList()
 
     override fun onDraw(g: Canvas) {
         g.drawColor(WHITE)
@@ -349,7 +372,7 @@ class PaperView(c: Context, private val book: Sheets, private var look: Look, pr
         g.translate(drag.x, drag.y); g.scale(pinch, pinch, focus.x, focus.y)
         bitmap?.let { g.drawBitmap(it, 0f, 0f, null) }
         for (s in sheets) {
-            for (m in marks) if (m.pdf?.optInt("page") == s.i) stroke(g, m, rects(m).map { s.onScreen(it) })
+            for (m in marks) if (m.pdf?.optInt("page") == s.i) stroke(g, m, m.rects().map { s.onScreen(it) })
             paint.style = Paint.Style.STROKE; paint.color = BLACK; paint.strokeWidth = 2 * px; paint.alpha = 255
             for ((i, l) in found) if (i == s.i) for (r in l) g.drawRect(s.onScreen(r).apply { inset(-2 * px, -2 * px) }, paint)
             picked?.takeIf { it.page == s.i }?.let { p ->
@@ -374,13 +397,15 @@ class PaperView(c: Context, private val book: Sheets, private var look: Look, pr
                 paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * px; g.drawPath(p, paint); paint.style = Paint.Style.FILL }
             else -> { paint.blendMode = BlendMode.MULTIPLY; paint.alpha = if (Theme.color) 140 else 80; g.drawRect(r, paint); paint.blendMode = null; paint.alpha = 255 }
         }
-        val label = Ink.tag(m.color) + if (m.note.isEmpty()) "" else "✎"
-        val end = l.lastOrNull() ?: return
-        if (label.isEmpty()) return
-        val b = RectF(end.right - px, end.top - 5 * px, end.right + (7 * label.length + 5) * px, end.top + 9 * px)
+        val label = label(m)
+        val b = flag(m, l) ?: return
         paint.color = WHITE; g.drawRect(b, paint); paint.color = BLACK; paint.style = Paint.Style.STROKE; paint.strokeWidth = px; g.drawRect(b, paint); paint.style = Paint.Style.FILL
         paint.textSize = 10 * px; paint.textAlign = Paint.Align.CENTER; paint.typeface = Theme.sansBold; g.drawText(label, b.centerX(), b.bottom - 3 * px, paint)
     }
+
+    private fun label(m: Mark) = Ink.tag(m.color) + if (m.note.isEmpty()) "" else "✎"
+    /** Where the small label of a mark is, if it has one. */
+    private fun flag(m: Mark, l: List<RectF>): RectF? { val n = label(m).length; val end = l.lastOrNull() ?: return null; return if (n == 0) null else RectF(end.right - px, end.top - 5 * px, end.right + (7 * n + 5) * px, end.top + 9 * px) }
 
     // Fingers ------------------------------------------------------------------------------------------
 
@@ -402,7 +427,8 @@ class PaperView(c: Context, private val book: Sheets, private var look: Look, pr
         val s = sheet ?: return; val a = from ?: return; val b = to ?: return
         work { val p = (book as Pdf).pick(s.i, a, b); post { if (from == null) return@post; if (p != null) { picked = p; invalidate(); if (holding == 0) tell() } else if (picked == null) unpick() } }
     }
-    private fun tell() { val p = picked ?: return; val s = sheet ?: return; val r = p.rects.map { s.onScreen(it) }; on.picked(p, r.minOf { it.top }, r.maxOf { it.bottom }) }
+    private fun tell() { val p = picked ?: return; val s = sheet ?: return; val r = p.rects.map { s.onScreen(it) }; val all = marks
+        work { val a = (book as Pdf).around(p.page, p, null, all); post { if (picked === p) on.picked(p, a, r.minOf { it.top }, r.maxOf { it.bottom }) } } }
 
     private val pinches = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(d: ScaleGestureDetector): Boolean { scaling = true; unpick(); focus.set(d.focusX, d.focusY); return true }
@@ -421,7 +447,12 @@ class PaperView(c: Context, private val book: Sheets, private var look: Look, pr
             if (scaling) return true
             if (picked != null) { unpick(); return true }
             val s = sheetAt(e.x, e.y) ?: run { on.tap(e.x / width, e.y / height); return true }
-            for (m in marks.reversed()) if (m.pdf?.optInt("page") == s.i) { val r = rects(m).map { s.onScreen(it) }; if (r.any { it.contains(e.x, e.y) }) { on.mark(m, r.minOf { it.top }, r.maxOf { it.bottom }); return true } }
+            fun far(r: RectF) = Math.hypot(max(0f, max(r.left - e.x, e.x - r.right)).toDouble(), max(0f, max(r.top - e.y, e.y - r.bottom)).toDouble()) / px
+            // Thin lines and the small label are easy to miss, so a tap close to them counts.
+            val hit = marks.reversed().filter { it.pdf?.optInt("page") == s.i }.mapNotNull { m -> val r = m.rects().map { s.onScreen(it) }
+                val f = min(r.minOfOrNull { far(it) }?.takeIf { it <= 7 } ?: 99.0, flag(m, r)?.let { far(it) }?.takeIf { it <= 14 } ?: 99.0); if (f < 99) Triple(m, r, f) else null }.minByOrNull { it.third }
+            if (hit != null) { val (m, r) = hit; val all = marks
+                work { val a = (book as Pdf).around(s.i, null, m, all); post { on.mark(a, r.minOf { it.top }, r.maxOf { it.bottom }) } }; return true }
             val x = e.x; val y = e.y
             if (book is Pdf) work { val l = book.link(s.i, s.inside(x, y)); post { if (l != null) on.link(l) else on.tap(x / width, y / height) } } else on.tap(x / width, y / height)
             return true

@@ -113,7 +113,7 @@ class ContentsPanel(r: ReaderActivity, private var tab: Int) : Panel(r) {
     private fun go(run: () -> Unit) { r.closeAll(); run() }
     override fun build(k: Kit): View = with(k) {
         val h = m.s(52)
-        fun item(a: String, b: String, inset: Int, on: Boolean, tap: () -> Unit) = col(0, row(m.s(10), text(a, 16, bold = on, lines = 1).weight(), if (b.isEmpty()) null else text(b, 14)).apply { setPadding(inset, 0, 0, 0) }.fillH(), line(1f)).apply { click(tap); contentDescription = "$a $b" }
+        fun item(a: String, b: String, inset: Int, on: Boolean, hold: (() -> Unit)? = null, tap: () -> Unit) = col(0, row(m.s(10), text(a, 16, bold = on, lines = 1).weight(), if (b.isEmpty()) null else text(b, 14)).apply { setPadding(inset, 0, 0, 0) }.fillH(), line(1f)).apply { click(tap); hold?.let { hold(it) }; contentDescription = "$a $b" }
         fun nothing(s: String) = col(0, text(s, 17, lines = 6)).fillH()
         val marks = r.j.shown().sortedWith(compareBy<Mark> { it.pdf?.optInt("page") ?: it.page ?: 0 }.thenComparing({ steps(it.cfi) }, ::inOrder).thenBy { it.made })
         val stars = r.j.starred()
@@ -121,7 +121,7 @@ class ContentsPanel(r: ReaderActivity, private var tab: Int) : Panel(r) {
             0 -> if (r.toc.isEmpty()) nothing("This book has no table of contents.") else rows(r.toc.size, h, { at[0] }, { at[0] = it; redraw() }) { i -> val e = r.toc[i]
                 item(e.label, if (r.paper != null) "${e.target.toInt() + 1}" else "", m.s(18) * min(e.level, 5), if (r.web != null) e.id == r.now.toc else i == r.now.toc) { go { r.jump(e.target) } } }
             1 -> if (stars.isEmpty()) nothing("Bookmarks you set while reading are listed here.") else rows(stars.size, h, { at[1] }, { at[1] = it; redraw() }) { i -> val s = stars[i]
-                item(s.title, "", 0, false) { go { r.jump(s.cfi ?: "${s.page ?: 0}") } } }
+                item(s.title, "", 0, false, { r.open(StarSheet(r, s)) }) { go { r.jump(s.cfi ?: "${s.page ?: 0}") } } }
             else -> if (marks.isEmpty()) nothing(if (r.comic) "Notes you write on pages are listed here." else "Hold a finger on a word, then drag to select more. What you highlight is listed here.") else rows(marks.size, m.s(104), { at[2] }, { at[2] = it; redraw() }) { i ->
                 val x = marks[i]
                 val placed = x.cfi != null || x.pdf != null || x.page != null
@@ -129,10 +129,11 @@ class ContentsPanel(r: ReaderActivity, private var tab: Int) : Panel(r) {
                 val tint = View(r).apply { setBackgroundColor(Ink.paint(x.color)) }.size(m.s(6), m.s(72))
                 col(0, row(m.s(10), tint, col(m.s(3), if (x.text.isEmpty()) null else text(x.text.replace('\n', ' '), 15, lines = if (x.note.isEmpty()) 2 else 1, font = Theme.reading), if (x.note.isEmpty()) null else text(x.note, 15, bold = true, lines = if (x.text.isEmpty()) 2 else 1),
                     if (about.isEmpty()) null else text(about, 13)).weight(), if (Ink.tag(x.color).isEmpty() || x.text.isEmpty()) null else text(Ink.of(x.color).name, 13)).fillH(), line(1f)).apply {
-                    if (placed) click { go { r.jump(x.cfi ?: "${x.pdf?.optInt("page") ?: x.page}") } }; contentDescription = x.text + " " + x.note }
+                    if (placed) click { go { r.jump(x.cfi ?: "${x.pdf?.optInt("page") ?: x.page}") } }; hold { r.open(MarkSheet(r, null, ReaderActivity.Over(listOf(x), null, true), false)) }; contentDescription = x.text + " " + x.note }
             }
         }
-        col(m.gap, top(if (m.narrow) "Contents" else r.b.title), segments(listOf("Contents", "Bookmarks", if (r.comic) "Notes" else "Highlights"), tab, if (m.narrow) 13 else 15) { tab = it; redraw() }, list.fillH())
+        col(m.gap, top(if (m.narrow) "Contents" else r.b.title), segments(listOf("Contents", "Bookmarks", if (r.comic) "Notes" else "Highlights"), tab, if (m.narrow) 13 else 15) { tab = it; redraw() },
+            if (tab == 1 && stars.isNotEmpty() || tab == 2 && marks.isNotEmpty()) text("Hold a finger on one to edit or delete it.", 14) else null, list.fillH())
     }
 }
 
@@ -188,16 +189,27 @@ class SearchPanel(r: ReaderActivity) : Panel(r) {
 }
 
 /** Colors, styles and everything else to do with selected words or with a highlight. */
-class MarkSheet(r: ReaderActivity, var pick: ReaderActivity.Pick?, val mark: Mark?, var low: Boolean) : Panel(r, OVER) {
+class MarkSheet(r: ReaderActivity, var pick: ReaderActivity.Pick?, var over: ReaderActivity.Over, var low: Boolean) : Panel(r, OVER) {
+    /** The mark whose looks are shown. There are more only where marks lie on top of each other. */
+    private val mark get() = over.marks.firstOrNull()
+    private val noted get() = over.marks.map { it.note }.filter { it.isNotEmpty() }.distinct().joinToString("\n\n")
     private var more = Ink.all.indexOf(Ink.of(mark?.color ?: Prefs.inkColor)) > 5
-    private fun words() = mark?.text ?: pick?.text ?: ""
+    private fun words() = pick?.text ?: mark?.text ?: ""
     private fun set(color: String, style: String) {
         Prefs.inkColor = color; Prefs.inkStyle = style
-        if (mark != null) { r.change(mark) { it.color = color; it.style = style }; redraw() }
-        else pick?.let { val p = it; r.close(this); r.highlight(p, color, style); r.unselect() }
+        put(color, style, noted)
+        if (pick != null) r.close(this) else redraw()
     }
-    override fun closed() { if (mark == null) r.unselect() }
+    /** Changes what is there, or marks what was selected. */
+    private fun put(color: String, style: String, note: String) {
+        val m = mark
+        if (m == null) r.highlight(pick ?: return, color, style, note)
+        else if (over.one || over.whole == null) r.change(m) { it.color = color; it.style = style; it.note = note }
+        else r.join(over, color, style, note)?.let { over = ReaderActivity.Over(listOf(it), null, true) }
+    }
+    override fun closed() { if (pick != null) r.unselect() }
     override fun build(k: Kit): View = with(k) {
+        val mark = mark; val noted = noted; val bare = mark != null && mark.text.isEmpty()
         val color = mark?.color ?: Prefs.inkColor; val style = mark?.style ?: Prefs.inkStyle
         fun sample(s: String) = object : View(r) {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -226,32 +238,43 @@ class MarkSheet(r: ReaderActivity, var pick: ReaderActivity.Pick?, val mark: Mar
             click { set(t.hex, style) }; contentDescription = t.name; isSelected = Ink.of(color) === t }
         val colors = row(m.s(6), *(tints.map { dot(it).weight(1f, m.tap) } + button(if (more) "Back" else "More", filled = false, size = 13) { more = !more; redraw() }.apply { setPadding(0, 0, 0, 0) }.weight(1.3f, m.tap)).toTypedArray())
         fun act(name: String, icon: Int, on: () -> Unit) = col(m.s(3), icon(icon, size = 22).also { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER }, text(name, 13).apply { gravity = Gravity.CENTER }).apply { gravity = Gravity.CENTER; background = tappable(box()); click { on() }; contentDescription = name }
-        val acts = listOfNotNull(act("Look up", R.drawable.ic_dict) { val w = words(); r.close(this@MarkSheet); r.open(LookPanel(r, w)) },
-            act(if (mark?.note.isNullOrEmpty()) "Add note" else "Note", R.drawable.ic_note) { val p = pick; r.close(this@MarkSheet)
-                r.open(NotePanel(r, words(), mark?.note ?: "") { n -> if (mark != null) r.change(mark) { it.note = n } else if (n.isNotEmpty()) r.highlight(p!!, color, style, n) }) },
-            act("Copy", R.drawable.ic_copy) { r.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", words())); r.close(this@MarkSheet) },
-            if (mark != null) act("Remove", R.drawable.ic_trash) { r.remove(mark); r.close(this@MarkSheet) } else null)
-        val note = mark?.note?.takeIf { it.isNotEmpty() }?.let { text(it, 16, lines = 4) }
+        fun write() { r.close(this@MarkSheet); r.open(NotePanel(r, over.whole?.text ?: mark?.text ?: words(), noted) { n -> if (bare && n.isEmpty()) r.remove(mark!!) else if (mark != null || n.isNotEmpty()) put(color, style, n) }) }
+        val acts = listOfNotNull(if (bare) null else act("Look up", R.drawable.ic_dict) { val w = words(); r.close(this@MarkSheet); r.open(LookPanel(r, w)) },
+            act(if (noted.isEmpty()) "Add note" else "Edit note", R.drawable.ic_note) { write() },
+            if (bare) null else act("Copy", R.drawable.ic_copy) { r.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", words())); r.close(this@MarkSheet) },
+            if (mark != null) act("Remove", R.drawable.ic_trash) { over.marks.forEach { r.remove(it) }; r.close(this@MarkSheet) } else null)
+        val note = if (noted.isEmpty()) null else text(noted, 16, lines = if (m.small) 5 else 8).apply { click { write() }; contentDescription = "Your note: $noted" }
         val e = m.px(if (m.narrow) 6 else 16)
-        val box = FrameLayout(r).apply { background = box(); isClickable = true; val i = m.s(10); setPadding(i, i, i, i); addView(col(m.s(8), note, styles, colors, grid(acts.size, m.s(6), 0, acts, m.s(56)))) }
+        val box = FrameLayout(r).apply { background = box(); isClickable = true; val i = m.s(10); setPadding(i, i, i, i); addView(col(m.s(8), note, if (bare) null else styles, if (bare) null else colors, grid(acts.size, m.s(6), 0, acts, m.s(56)))) }
         FrameLayout(r).apply {
             // While words are selected the page keeps its handles, so taps beside this go through to it.
-            if (mark != null) { isClickable = true; setOnClickListener { r.close(this@MarkSheet) } }
+            if (pick == null) { isClickable = true; setOnClickListener { r.close(this@MarkSheet) } }
             addView(box, FrameLayout.LayoutParams(min(m.wpx - 2 * e, m.px(560)), WRAP, (if (low) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL).apply { setMargins(e, e, e, e) })
         }
     }
 }
 
-class NotePanel(r: ReaderActivity, private val about: String, private var note: String, private val save: (String) -> Unit) : Panel(r) {
+class NotePanel(r: ReaderActivity, private val about: String, private var note: String, private val name: String = "Note", private val save: (String) -> Unit) : Panel(r) {
+    private val had = note.isNotEmpty() && name == "Note"
     override fun build(k: Kit): View = with(k) {
         val e = EditText(r).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setText(note); gravity = Gravity.TOP; typeface = Theme.sans; setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, m.text(17)); setTextColor(BLACK); background = box(); val p = m.s(12); setPadding(p, p, p, p)
-            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI; contentDescription = "Your note"
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI; contentDescription = if (name == "Note") "Your note" else name
             addTextChangedListener(object : android.text.TextWatcher { override fun afterTextChanged(s: android.text.Editable) { note = s.toString() }; override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {} })
         }
         keys(e)
-        col(m.gap, top("Note", button("Save") { save(note.trim()); r.close(this@NotePanel) }), if (about.isEmpty()) null else text(about.replace('\n', ' '), 16, lines = 3, font = Theme.reading), e.size(MATCH, m.px(m.h * .32f)))
+        col(m.gap, top(name, if (had) iconButton(R.drawable.ic_trash, "Delete this note") { save(""); r.close(this@NotePanel) } else null, button("Save") { save(note.trim()); r.close(this@NotePanel) }), if (about.isEmpty()) null else text(about.replace('\n', ' '), 16, lines = 3, font = Theme.reading), e.size(MATCH, m.px(m.h * .32f)))
+    }
+}
+
+/** What can be done with a bookmark in the list. */
+class StarSheet(r: ReaderActivity, private val s: Star) : Panel(r, LOW) {
+    override fun build(k: Kit): View = with(k) {
+        col(m.s(12), text(s.title, 17, bold = true, lines = 3), row(m.s(8),
+            button("Delete", filled = false, icon = R.drawable.ic_trash) { r.drop(s); r.close(this@StarSheet) }.weight(1f, m.tap),
+            button("Rename", filled = false) { r.close(this@StarSheet); r.open(NotePanel(r, "", s.title, "Bookmark") { r.rename(s, it.replace(Regex("\\s+"), " ")) }) }.weight(1f, m.tap)),
+            button("Close") { r.close(this@StarSheet) }.size(MATCH, m.tap))
     }
 }
 

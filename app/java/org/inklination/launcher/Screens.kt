@@ -130,8 +130,9 @@ object Sections {
 }
 
 /** A passage marked in a book, with the note written beside it. */
-class Quote(o: JSONObject) {
+class Quote(private val o: JSONObject) {
     private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k).trim()
+    val id = o.optInt("id")
     val bookId = o.optInt("bookId")
     val text = o.str("text")
     val note = o.str("note")
@@ -139,14 +140,16 @@ class Quote(o: JSONObject) {
     val author = o.str("author")
     val chapter = o.str("chapterTitle")
     val day = Days.said(o.str("highlightedAt").ifEmpty { o.str("createdAt") })
+    fun with(note: String) = Quote(JSONObject(o.toString()).put("note", note))
     companion object { fun list(s: String) = JSONObject(s).getJSONArray("items").objects().map { Quote(it) }.filter { it.text.isNotEmpty() || it.note.isNotEmpty() } }
 }
 
-internal fun Screen.quote(q: Quote, lines: Int): View = with(k) {
+/** [changed] is told when the passage's note was edited or the passage was deleted. */
+internal fun Screen.quote(q: Quote, lines: Int, changed: () -> Unit = {}): View = with(k) {
     val words = col(m.s(4), if (q.text.isEmpty()) null else text("\u201C${q.text.trim('"', '\u201C', '\u201D')}\u201D", 17, lines = lines, font = Theme.reading),
         if (q.note.isEmpty()) null else text("Note: ${q.note}", 15, bold = true, lines = 2), text(listOf(q.book, q.author).filter { it.isNotEmpty() }.joinToString(", "), 14))
     row(m.s(12), View(a).apply { setBackgroundColor(Theme.booksDark); layoutParams = LinearLayout.LayoutParams(m.px(4), MATCH) }, words.weight()).apply {
-        click { a.go(QuoteScreen(a, q, tab)) }; contentDescription = "${q.text} ${q.book}" }
+        click { a.go(QuoteScreen(a, q, tab, false, changed)) }; if (q.id != 0 && q.bookId != 0) hold { a.go(QuoteScreen(a, q, tab, true, changed)) }; contentDescription = "${q.text} ${q.book}" }
 }
 
 class HomeScreen(a: LauncherActivity) : Screen(a) {
@@ -295,7 +298,7 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
         val room = h - m.s(16) * 3 / 2 - m.s(9)
         val lines = if (m.narrow) 3 else 2
         val each = (m.text(17) * 1.4f * lines + m.text(14) * 1.5f).toInt() + m.s(16)
-        col(m.s(9), heading(Section("quotes", "From your highlights")) { a.go(NotebookScreen(a)) }, *quotes.take(max(1, room / each)).map { quote(it, lines) }.toTypedArray())
+        col(m.s(9), heading(Section("quotes", "From your highlights")) { a.go(NotebookScreen(a)) }, *quotes.take(max(1, room / each)).map { quote(it, lines) { open(); redraw() } }.toTypedArray())
     }
 
     private fun hero(b: Book): View = with(k) {

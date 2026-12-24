@@ -147,7 +147,7 @@ class ReaderActivity : Activity(), PaperView.Listener {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        Prefs.init(this); Theme.load(this); Local.ready()
+        Prefs.init(this); Theme.load(this); Local.ready(); Asleep.watch(this)
         val id = intent.getIntExtra("book", 0)
         val book = Local.book(id); val f = Local.file(id)
         if (book == null || f == null) { toast("That book is not on this device."); finish(); return }
@@ -280,7 +280,21 @@ class ReaderActivity : Activity(), PaperView.Listener {
     }
     private fun sendLook() { web?.let { it.settings.textZoom = zoom(); js("R.look(${lookJson()})") }; paper?.apply(look) }
     /** Puts changed settings into effect and keeps them. */
-    fun looked(all: Boolean) { Look.save(look, if (all) null else j); sendLook() }
+    fun looked(all: Boolean) { Look.save(look, if (all) null else j); sendLook(); main.removeCallbacks(renew); main.postDelayed(renew, 600) }
+
+    // The page changes at once, but a second change right after the first can get lost on e-ink, so once
+    // the last tap is a moment ago the page is laid out as if just opened and the screen drawn in full.
+    private var fresh: (() -> Unit)? = null
+    private var renews = 0
+    private val renew = Runnable {
+        if (!shown) return@Runnable
+        flash.setBackgroundColor(if (Prefs.flash > 0) BLACK else WHITE); flash.visibility = View.VISIBLE
+        val me = ++renews
+        val done = { if (fresh != null && me == renews) { fresh = null
+            flash.setBackgroundColor(WHITE); main.postDelayed({ flash.visibility = View.GONE; web?.invalidate(); paper?.invalidate(); root.invalidate() }, 160) } }
+        fresh = done
+        if (web != null) { js("R.fresh()"); main.postDelayed({ done() }, 4000) } else main.postDelayed({ done() }, 200)
+    }
 
     private fun markJson() = JSONArray(j.shown().filter { it.cfi != null }.map { JSONObject().put("value", it.cfi).put("color", String.format("#%06x", Ink.paint(it.color) and 0xFFFFFF)).put("style", it.style).put("tag", Ink.tag(it.color)).put("note", it.note.isNotEmpty()) })
     fun sendMarks() { if (web != null) { if (shown) js("R.marks(${markJson()})") }; paper?.marks = j.shown().filter { it.pdf != null } }
@@ -299,18 +313,26 @@ class ReaderActivity : Activity(), PaperView.Listener {
                 minutes = now.pages * 1500f / 1600f * 1.4f
                 placed(now.cfi, null) }
             "tap" -> tap(o.getDouble("x").toFloat(), o.getDouble("y").toFloat())
+            "fresh" -> fresh?.invoke()
             "select" -> { web?.selecting = true; val top = o.optDouble("top").toFloat(); val bottom = o.optDouble("bottom").toFloat(); val h = holder.height / resources.displayMetrics.density
-                choose(Pick(o.getString("text"), o.getString("cfi"), null), (top + bottom) / 2 > h / 2) }
+                choose(Pick(o.getString("text"), o.getString("cfi"), null), over(o), (top + bottom) / 2 > h / 2) }
             "grip" -> web?.let { it.press(PointF(o.optDouble("x").toFloat() * it.width, o.optDouble("y").toFloat() * it.height)) }
-            "unselect" -> { web?.selecting = false; (panels.lastOrNull() as? MarkSheet)?.let { if (it.mark == null) close(it) } }
-            "mark" -> { val m = j.shown().firstOrNull { it.cfi == o.getString("cfi") } ?: return; val h = holder.height / resources.displayMetrics.density
-                open(MarkSheet(this, null, m, (o.optDouble("top") + o.optDouble("bottom")) / 2 > h / 2)) }
+            "unselect" -> { web?.selecting = false; unpicked() }
+            "mark" -> { val a = over(o); if (a.marks.isEmpty() || panels.isNotEmpty()) return; val h = holder.height / resources.displayMetrics.density
+                open(MarkSheet(this, null, a, (o.optDouble("top") + o.optDouble("bottom")) / 2 > h / 2)) }
             "note" -> { val href = o.getString("href"); open(TextSheet(this, "Note", o.getString("text"), "Go to it") { jump(href) }) }
             "jump" -> jump(o.getString("href"))
             "web" -> outside(o.getString("href"))
             "found", "searched" -> panels.filterIsInstance<SearchPanel>().forEach { it.heard(o) }
             "error" -> if (!shown) broken(if (b.format in listOf("mobi", "azw", "azw3")) "This book could not be opened. Kindle books with copy protection cannot be read outside Kindle." else "This book could not be opened. Its file may be damaged or protected.")
         }
+    }
+
+    /** The marks the page says are touched, and what they cover together. */
+    private fun over(o: JSONObject): Over {
+        val l = o.optJSONArray("over")?.strings() ?: emptyList()
+        val m = j.shown().filter { it.cfi != null && it.cfi in l }
+        return Over(m, o.optJSONObject("whole")?.let { Pick(it.getString("text"), it.getString("cfi"), null) }, o.optBoolean("one") && m.size == 1)
     }
 
     /** The first page is on the screen. */
@@ -400,9 +422,10 @@ class ReaderActivity : Activity(), PaperView.Listener {
         if (first) arrived()
     }
     override fun link(to: String) { if (to.toIntOrNull() != null) jump(to) else outside(to) }
-    override fun mark(m: Mark, top: Float, bottom: Float) = open(MarkSheet(this, null, m, (top + bottom) / 2 > holder.height / 2))
-    override fun picked(p: Pdf.Picked, top: Float, bottom: Float) = choose(Pick(p.text, null, PaperView.position(p)), (top + bottom) / 2 > holder.height / 2)
-    override fun unpicked() { (panels.lastOrNull() as? MarkSheet)?.let { if (it.mark == null) close(it) } }
+    private fun over(a: Pdf.Around): Over { val m = a.over.filter { !it.gone }; return Over(m, a.whole?.let { Pick(it.text, null, PaperView.position(it)) }, a.one && m.size == 1) }
+    override fun mark(a: Pdf.Around, top: Float, bottom: Float) { val o = over(a); if (o.marks.isNotEmpty() && panels.isEmpty()) open(MarkSheet(this, null, o, (top + bottom) / 2 > holder.height / 2)) }
+    override fun picked(p: Pdf.Picked, a: Pdf.Around, top: Float, bottom: Float) = choose(Pick(p.text, null, PaperView.position(p)), over(a), (top + bottom) / 2 > holder.height / 2)
+    override fun unpicked() { (panels.lastOrNull() as? MarkSheet)?.let { if (it.pick != null) close(it) } }
     override fun ends() = open(EndPanel(this))
 
     private fun outside(u: String) {
@@ -415,11 +438,13 @@ class ReaderActivity : Activity(), PaperView.Listener {
 
     /** Selected words, and where they are. */
     class Pick(val text: String, val cfi: String?, val pdf: JSONObject?)
-    private fun choose(p: Pick, low: Boolean) {
+    /** Marks that are there already, all that they and a selection cover together, and whether they are [one] mark that covers it alone. */
+    class Over(val marks: List<Mark>, val whole: Pick?, val one: Boolean)
+    private fun choose(p: Pick, o: Over, low: Boolean) {
         val last = panels.lastOrNull()
-        if (last is MarkSheet && last.mark == null) { last.pick = p; if (last.low != low) { last.low = low; overlayNow() }; return }
+        if (last is MarkSheet && last.pick != null) { val same = last.low == low && last.over.marks == o.marks; last.pick = p; last.over = o; last.low = low; if (!same) overlayNow(); return }
         if (last != null) return
-        open(MarkSheet(this, p, null, low))
+        open(MarkSheet(this, p, o, low))
     }
     fun unselect() { js("R.unselect()"); web?.selecting = false; paper?.unpick() }
 
@@ -427,6 +452,12 @@ class ReaderActivity : Activity(), PaperView.Listener {
         val m = Mark(UUID.randomUUID().toString(), 0, p.cfi, p.pdf, null, p.text, color, style, note, now.chapter, Journal.now())
         synchronized(j) { p.cfi?.let { c -> j.marks.filter { it.cfi == c }.forEach { it.gone = true } }; j.marks.add(m); j.save() }
         marked(); return m
+    }
+    /** Puts one mark in the place of those in [o], so that no words are marked twice. */
+    fun join(o: Over, color: String, style: String, note: String): Mark? {
+        val w = o.whole ?: return null
+        synchronized(j) { o.marks.forEach { it.gone = true } }
+        return highlight(w, color, style, note)
     }
     fun change(m: Mark, run: (Mark) -> Unit) { synchronized(j) { run(m); m.turn++; m.changed = true; j.save() }; marked() }
     fun remove(m: Mark) { synchronized(j) { m.gone = true; j.save() }; marked() }
@@ -437,6 +468,9 @@ class ReaderActivity : Activity(), PaperView.Listener {
         synchronized(j) { j.marks.add(Mark(UUID.randomUUID().toString(), 0, null, null, now.page - 1, "", "yellow", "highlight", note, "", Journal.now())); j.save() }; marked()
     }
     private fun marked() { sendMarks(); bars(); main.removeCallbacks(tell); main.postDelayed(tell, 8_000) }
+
+    fun rename(s: Star, title: String) { if (title.isEmpty()) return; synchronized(j) { s.title = title; s.changed = true; j.save() }; marked() }
+    fun drop(s: Star) { synchronized(j) { s.gone = true; j.save() }; marked() }
 
     fun starHere(): Star? = j.starred().firstOrNull { s -> if (web != null) s.cfi != null && s.cfi == now.cfi else s.page == now.page - 1 }
     fun star() {
@@ -505,6 +539,8 @@ class ReaderActivity : Activity(), PaperView.Listener {
             jumps.lastOrNull()?.let { (_, n) -> f.addView(kit.button("Back to page $n", filled = false, icon = R.drawable.ic_prev) { goBack() }, FrameLayout.LayoutParams(WRAP, m.tap, Gravity.BOTTOM or Gravity.START).apply { leftMargin = m.px(12); bottomMargin = bottomBar.height + m.px(8) }) }
             return f
         }
+        // What opens over a list leaves the list in view.
+        if (p.kind != Panel.FULL) panels.dropLast(1).lastOrNull { it.kind == Panel.FULL }?.let { f.addView(FrameLayout(this).apply { setBackgroundColor(WHITE); isClickable = true; setPadding(m.pad, m.top, m.pad, m.top); addView(it.build(kit), FrameLayout.LayoutParams(MATCH, MATCH)) }, FrameLayout.LayoutParams(MATCH, MATCH)) }
         p.pager = null
         val v = p.build(kit)
         when (p.kind) {
@@ -540,7 +576,7 @@ class ReaderActivity : Activity(), PaperView.Listener {
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() { if (said == null && panels.isNotEmpty()) { val p = panels.last(); if (p is MarkSheet && p.mark == null) unselect(); close(p) } else finish() }
+    override fun onBackPressed() { if (said == null && panels.isNotEmpty()) { val p = panels.last(); close(p) } else finish() }
 
     fun hideKeyboard() { currentFocus?.let { (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(it.windowToken, 0); it.clearFocus() } }
 

@@ -51,6 +51,14 @@ const uncollapse = (range) => {
     if (node?.nodeType === 1) return node
     return endContainer
   }
+  // A page that begins inside a paragraph is saved as the space before its first word, which is still
+  // on the page before. The word itself is what to go to.
+  const word = endContainer.nodeType === 3 ? endContainer.data.slice(endOffset).search(/\S/) : 0
+  if (word > 0) {
+    range.setStart(endContainer, endOffset + word)
+    range.setEnd(endContainer, endOffset + word + 1)
+    return range
+  }
   if (endOffset + 1 < endContainer.length) range.setEnd(endContainer, endOffset + 1)
   else if (endOffset > 1) range.setStart(endContainer, endOffset - 1)
   else return endContainer.parentNode
@@ -961,6 +969,20 @@ export class Paginator extends HTMLElement {
           }),
       )
     }
+  }
+  /** Loads the section on the screen anew, as if the book had just been opened at [anchor]. */
+  async reload(anchor) {
+    const index = this.#index
+    const section = this.sections[index]
+    if (!section || this.#locked) return
+    const src = await section.load()
+    if (!src || index !== this.#index) return
+    const onLoad = (detail) => {
+      section.unload?.()
+      this.setStyles(this.#styles)
+      this.dispatchEvent(new CustomEvent('load', { detail }))
+    }
+    await this.#display({ index, src, anchor, onLoad })
   }
   async goTo(target) {
     if (this.#locked) return

@@ -195,6 +195,8 @@ class Kit(val c: Context, val m: Metrics) {
 
     fun View.click(on: () -> Unit) { isClickable = true; isFocusable = true; setOnClickListener { on() } }
 
+    fun View.hold(on: () -> Unit) { setOnLongClickListener { on(); true } }
+
     fun gapW(v: Number) = Space(c).apply { layoutParams = LinearLayout.LayoutParams(m.s(v), 1) }
     fun gapH(px: Int) = Space(c).apply { layoutParams = LinearLayout.LayoutParams(1, px) }
     fun line(w: Float = 2f) = View(c).apply { setBackgroundColor(BLACK); layoutParams = LinearLayout.LayoutParams(MATCH, max(1, m.px(w))) }

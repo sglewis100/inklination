@@ -177,9 +177,12 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
                 g.drawRect(m.px(1).toFloat(), m.px(1).toFloat(), w - m.px(1), h - m.px(1), Paint().apply { style = Paint.Style.STROKE; strokeWidth = m.px(2).toFloat() })
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(tw, th).apply { gravity = Gravity.CENTER } }
-        val lock = col(m.s(9), between(head("Lock screen"), if (!m.narrow) button("Save as picture", filled = false, size = 14) { LockArt.export(a) } else null),
+        val home = a.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == a.packageName
+        val lock = col(m.s(9), between(head("Lock screen"), button(if (m.narrow) "Save picture" else "Save as picture", filled = false, size = if (m.narrow) 13 else 14) { LockArt.export(a) }),
             grid(4, gx, gx, listOf("off" to "System", "wallpaper" to if (m.narrow) "Picture" else "Wallpaper", "stats" to "Stats", "cover" to "Cover").map { (key, n) ->
-                option(Prefs.lock == key, lh, n, { if (key == "wallpaper") a.pick("image/*") { save(it[0], "lock"); lock(key) } else lock(key) }, mini(key), text(n, small, bold = true).apply { gravity = Gravity.CENTER }) }, lh))
+                option(Prefs.lock == key, lh, n, { if (key == "wallpaper") a.pick("image/*") { save(it[0], "lock"); lock(key) } else lock(key) }, mini(key), text(n, small, bold = true).apply { gravity = Gravity.CENTER }) }, lh),
+            if (home) null else text("Android only allows this for the home app. Choose Inklination under Home app, on the first page of these settings.", 14, bold = true, lines = 4),
+            text("Shown when the tablet is woken. Some tablets have a picture of their own while they sleep: save one here, then choose it in Android settings.", 14, lines = 4))
 
         fun link(n: String, icon: Int, on: () -> Unit) = button(n, filled = false, trailing = icon, spread = true, size = if (m.narrow) 14 else 16) { on() }
         val links = grid(2, gx, gx, listOf(link(if (m.narrow) "Server" else "BookOrbit server", R.drawable.ic_next) { a.go(ServerScreen(a)) }, link("Android settings", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_SETTINGS)) },
@@ -192,7 +195,7 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
         Prefs.lock = key
         Prefs.lockShown = ""
         redraw()
-        if (key != "off") LockArt.update(a) { ok -> a.toast(if (ok) "Lock screen updated." else if (key == "cover") "Open a book first, then its cover can be shown." else if (key == "stats") "There are no reading statistics to show yet." else "This device did not accept the picture.") }
+        if (key != "off") LockArt.update(a) { ok -> a.toast(if (ok) "Lock the tablet and wake it to see this." else if (key == "cover") "Open a book first, then its cover can be shown." else if (key == "stats") "There are no reading statistics to show yet." else "This device did not accept the picture.") }
     }
 
     private fun save(u: android.net.Uri, name: String) = try { a.copy(u, File(Prefs.dir("pictures"), name)) } catch (e: Exception) { a.toast("That picture could not be opened.") }

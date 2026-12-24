@@ -126,6 +126,7 @@ class LauncherActivity : Activity() {
         Sync.rest()
         tidy()
         LockArt.update(this)
+        Asleep.watch(this)
     }
 
     /** After a restart Android opens the home app before shared storage is there, so what needs it waits. */

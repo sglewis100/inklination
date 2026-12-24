@@ -42,5 +42,15 @@
             android:resizeableActivity="true"
             android:theme="@style/Launcher"
             android:windowSoftInputMode="stateHidden|adjustNothing" />
+        <!-- Shown over the lock screen when the tablet is woken. -->
+        <activity
+            android:name="org.inklination.launcher.AsleepActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode|density|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity="org.inklination.launcher.asleep"
+            android:theme="@style/Launcher" />
     </application>
 </manifest>

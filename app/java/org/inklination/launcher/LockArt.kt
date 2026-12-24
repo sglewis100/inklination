@@ -12,8 +12,8 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Pictures for the lock screen. Android lets an app replace the lock screen's wallpaper but not the
- * lock screen itself, so each choice is drawn as an image and handed to the system.
+ * Pictures for the lock screen. [AsleepActivity] shows them. They are also handed to Android, which some
+ * tablets use for the lock screen of their own and others ignore.
  */
 object LockArt {
     fun scene(g: Canvas, w: Float, h: Float) {
@@ -98,7 +98,7 @@ object LockArt {
         else -> ""
     }
 
-    /** Hands the chosen picture to Android, but only when it would look different. */
+    /** Hands the chosen picture to Android as well, for lock screens that show one. Only when it would look different. */
     fun update(a: LauncherActivity, told: (Boolean) -> Unit = {}) {
         if (Prefs.lock == "off") return
         a.work({
@@ -106,7 +106,8 @@ object LockArt {
             if (s == Prefs.lockShown) return@work true
             val d = a.resources.displayMetrics
             val b = draw(Prefs.lock, d.widthPixels, d.heightPixels, true) ?: return@work false
-            WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK)
+            // Our own lock screen shows it whether or not the tablet takes it here.
+            try { WallpaperManager.getInstance(a).setBitmap(b, null, false, WallpaperManager.FLAG_LOCK) } catch (e: Exception) { android.util.Log.w("Inklination", "lock picture not taken: ${e.javaClass.simpleName}") }
             Prefs.lockShown = s
             true
         }, { told(false) }, told)

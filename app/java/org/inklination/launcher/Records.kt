@@ -122,13 +122,42 @@ class NotebookScreen(a: LauncherActivity, private val bookId: Int = 0, private v
         (if (filter == 2) "&hasNote=true" else "") + if (bookId != 0) "&bookId=$bookId" else ""
     override fun read(o: JSONObject): List<Quote> { total = o.optInt("total"); return Quote.list(o.toString()) }
     private val lines get() = if (m.narrow) 3 else 2
+    override fun top(): View? = k.text("Hold a finger on one to edit or delete it.", 14)
     override fun height() = (m.text(17) * 1.4f * lines + m.text(15) * 1.4f + m.text(14) * 1.4f).toInt() + m.s(26)
-    override fun row(x: Quote, h: Int): View = quote(x, if (x.note.isEmpty()) lines + 1 else lines).apply { setPadding(0, m.s(8), 0, m.s(10)) }
+    override fun row(x: Quote, h: Int): View = quote(x, if (x.note.isEmpty()) lines + 1 else lines) { again() }.apply { setPadding(0, m.s(8), 0, m.s(10)) }
 }
 
-class QuoteScreen(a: LauncherActivity, private val q: Quote, override val tab: String) : Screen(a) {
+class QuoteScreen(a: LauncherActivity, private var q: Quote, override val tab: String, private var editing: Boolean = false, private val changed: () -> Unit = {}) : Screen(a) {
     private var page = 0
-    override fun build(): View = with(k) {
+    private var note = q.note
+    private var sure = false
+    private var busy = false
+    private var error: String? = null
+
+    /** Tells BookOrbit first, then the record of the book on this tablet, if there is one. */
+    private fun send(run: () -> Unit, here: (Journal, Mark) -> Unit, done: () -> Unit) {
+        if (busy) return
+        busy = true; error = null; a.hideKeyboard(); redraw()
+        work({
+            try { run() } catch (e: ApiError) { if (e.code != 404) throw e }
+            if (Journal.exists(q.bookId)) Journal.of(q.bookId).let { j -> synchronized(j) { j.marks.firstOrNull { it.id == q.id }?.let { here(j, it) }; j.save() } }
+        }, { busy = false; error = it; redraw() }) { busy = false; changed(); done() }
+    }
+    private fun save() { val n = note.trim(); send({ Api.patch("/books/${q.bookId}/annotations/${q.id}", JSONObject().put("note", if (n.isEmpty()) JSONObject.NULL else n)) }, { _, m -> m.note = n }) { q = q.with(n); editing = false; redraw() } }
+    private fun delete() { if (!sure) { sure = true; return redraw() }; send({ Api.delete("/books/${q.bookId}/annotations/${q.id}") }, { j, m -> j.marks.remove(m) }) { if (a.current === this) a.back() } }
+
+    private fun edit(): View = with(k) {
+        val e = android.widget.EditText(a).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setText(note); gravity = Gravity.TOP; typeface = Theme.sans; setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, m.text(17)); setTextColor(BLACK); background = box(); val p = m.s(12); setPadding(p, p, p, p)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI; contentDescription = "Your note"
+            addTextChangedListener(object : android.text.TextWatcher { override fun afterTextChanged(s: android.text.Editable) { note = s.toString() }; override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {} })
+        }
+        col(m.gap, header("Highlight", button(if (busy) "Saving" else "Save") { save() }), text(q.text, 17, lines = if (m.small) 2 else 4, font = Theme.reading), head("Your note"), e.size(MATCH, m.px(m.h * .24f)),
+            button(if (sure) "Tap again to delete it" else "Delete highlight", filled = false, icon = R.drawable.ic_trash) { delete() }.size(MATCH, m.tap), error?.let { text(it, 16, bold = true, lines = 3) })
+    }
+
+    override fun build(): View = if (editing) edit() else with(k) {
         // Long passages are cut into pieces, so that each piece fits on a page.
         val size = if (m.small) 420 else 700
         val parts = ArrayList<String>()
@@ -138,8 +167,10 @@ class QuoteScreen(a: LauncherActivity, private val q: Quote, override val tab: S
         val from = col(m.s(4), text(q.book, 20, lines = 3, font = Theme.display), if (q.author.isEmpty()) null else text(q.author, 16),
             listOf(q.chapter, q.day).filter { it.isNotEmpty() }.joinToString(", ").let { if (it.isEmpty()) null else text(it, 15, lines = 2) })
         val note = if (q.note.isEmpty()) null else col(m.s(8), head("Your note"), text(q.note, 17, lines = 16))
+        val change = if (q.id == 0 || q.bookId == 0) null else row(m.s(10), button(if (q.note.isEmpty()) "Add note" else "Edit note", filled = false) { this@QuoteScreen.note = q.note; sure = false; editing = true; redraw() }.weight(1f, m.tap),
+            button(if (sure) "Tap again" else "Delete", filled = false, icon = R.drawable.ic_trash) { delete() }.weight(1f, m.tap))
         val open = if (q.bookId == 0) null else button("Go to this book", filled = false) { a.go(FindScreen(a, q.bookId, tab)) }.size(MATCH, m.tap)
-        col(m.gap, header("Highlight"), flow({ page }, { page = it; redraw() }, parts.map { text(it, 19, lines = 0, font = Theme.reading).apply { setLineSpacing(0f, 1.25f) } } + listOfNotNull(note, from, open)).fillH())
+        col(m.gap, header("Highlight"), flow({ page }, { page = it; redraw() }, parts.map { text(it, 19, lines = 0, font = Theme.reading).apply { setLineSpacing(0f, 1.25f) } } + listOfNotNull(note, from, change, error?.let { text(it, 16, bold = true, lines = 3) }, open)).fillH())
     }
 }
 

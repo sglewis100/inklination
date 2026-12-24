@@ -5,7 +5,7 @@ if (!Array.prototype.findLastIndex) Array.prototype.findLastIndex = function (f)
 const post = (type, data) => Native.post(JSON.stringify({ type, ...data }))
 const fail = (e) => { console.error(e); post('error', { text: String(e?.message ?? e) }) }
 
-let view, book, look = {}, marks = new Map(), hadSelection = false, consumed = false, searching = 0, toc = [], selecting = null
+let view, book, look = {}, marks = new Map(), hadSelection = false, searching = 0, toc = [], selecting = null
 const page = document.getElementById('page')
 const SVG = 'http://www.w3.org/2000/svg'
 const svg = (tag, at, parent) => { const e = document.createElementNS(SVG, tag); for (const k in at) e.setAttribute(k, at[k]); parent?.append(e); return e }
@@ -69,11 +69,60 @@ const selection = () => {
     if (s && s.rangeCount && !s.isCollapsed && s.toString().trim()) return { doc, index, sel: s, range: s.getRangeAt(0) }
   }
 }
+// Marks that touch what was selected --------------------------------------------------------------
+
+const rangeOf = (doc, value) => { try { const r = view.resolveNavigation(value)?.anchor?.(doc); return r?.startContainer ? r : null } catch (e) { return null } }
+const from = (a, b) => (a.compareBoundaryPoints(Range.START_TO_START, b) <= 0 ? a : b)
+const until = (a, b) => (a.compareBoundaryPoints(Range.END_TO_END, b) >= 0 ? a : b)
+const span = (doc, s, e) => { const r = doc.createRange(); r.setStart(s.startContainer, s.startOffset); r.setEnd(e.endContainer, e.endOffset); return r }
+const union = (doc, a, b) => span(doc, from(a, b), until(a, b))
+const shares = (doc, a, b) => {
+  const s = from(a, b) === a ? b : a, e = until(a, b) === a ? b : a
+  // Two that only touch have no letters in common.
+  if (s.comparePoint(e.endContainer, e.endOffset) < 0) return false
+  return !!span(doc, s, e).toString().trim()
+}
+const BLOCK = 'p,li,div,dd,dt,td,th,h1,h2,h3,h4,h5,h6,blockquote,pre,figcaption'
+/** The words of a range, with a line for each paragraph. */
+const wordsOf = (range) => {
+  const top = range.commonAncestorContainer
+  if (top.nodeType === 3) return range.toString().replace(/\s+/g, ' ').trim()
+  const walker = top.ownerDocument.createTreeWalker(top, NodeFilter.SHOW_TEXT)
+  let out = '', was
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!range.intersectsNode(n)) continue
+    const t = n.data.slice(n === range.startContainer ? range.startOffset : 0, n === range.endContainer ? range.endOffset : undefined)
+    const block = n.parentElement?.closest(BLOCK)
+    if (out && block !== was && t.trim()) { out += '\n'; was = block }
+    was ??= block
+    out += t.replace(/\s+/g, ' ')
+  }
+  return out.replace(/ *\n\s*/g, '\n').replace(/ +/g, ' ').trim()
+}
+const letters = (r) => r.toString().replace(/\s+/g, '')
+/** Every mark that shares words with [range], and the stretch they cover together. [one] is a single mark that holds all of it. */
+const around = (doc, index, range) => {
+  const hits = new Map()
+  let all = range
+  for (let more = true; more; ) {
+    more = false
+    for (const [value, m] of marks) {
+      if (m.index !== index || hits.has(value)) continue
+      const r = rangeOf(doc, value)
+      if (r && shares(doc, all, r)) { hits.set(value, r); all = union(doc, all, r); more = true }
+    }
+  }
+  if (!hits.size) return { over: [] }
+  const [[value, r]] = hits
+  const one = hits.size === 1 && letters(r) === letters(all)
+  return { over: [...hits.keys()], one, whole: one ? undefined : { text: wordsOf(all), cfi: view.getCFI(index, all) } }
+}
+
 const tellSelection = () => {
   const s = selection()
   if (!s) { if (selecting) { selecting = null; post('unselect') } return }
   selecting = { index: s.index, range: s.range.cloneRange() }
-  post('select', { text: s.sel.toString().replace(/\s*\n\s*/g, '\n').trim(), cfi: view.getCFI(s.index, s.range), ...boxOf(s.range) })
+  post('select', { text: s.sel.toString().replace(/\s*\n\s*/g, '\n').trim(), cfi: view.getCFI(s.index, s.range), ...around(s.doc, s.index, s.range), ...boxOf(s.range) })
 }
 // A long press on the space between two words selects nothing by itself, so take the closest word.
 let gripped = -9999
@@ -100,14 +149,19 @@ const nearest = (doc, x, y) => {
 }
 let waiting
 const watch = (doc) => {
-  doc.addEventListener('pointerdown', () => { hadSelection = !!selection(); consumed = false }, true)
+  doc.addEventListener('pointerdown', () => { hadSelection = !!selection() }, true)
   doc.addEventListener('selectionchange', () => { clearTimeout(waiting); waiting = setTimeout(tellSelection, 180) })
   doc.addEventListener('contextmenu', (e) => { e.preventDefault(); nearest(doc, e.clientX, e.clientY) })
   doc.addEventListener('click', (e) => {
     if (e.target.closest?.('a[href]')) return
     const p = doc === document ? { left: e.clientX, top: e.clientY } : onScreen(doc, { left: e.clientX, top: e.clientY, right: 0, bottom: 0 })
-    // Whether a highlight was hit is only known once the other listeners have run.
-    setTimeout(() => { if (consumed) return; if (hadSelection) { hadSelection = false; selection()?.sel.removeAllRanges(); return } post('tap', { x: p.left / innerWidth, y: p.top / innerHeight }) })
+    setTimeout(() => {
+      if (hadSelection) { hadSelection = false; selection()?.sel.removeAllRanges(); return }
+      const c = view?.renderer?.getContents?.().find((c) => c.doc === doc)
+      const hit = c?.overlayer?.near?.(e.clientX, e.clientY)
+      if (hit) { post('mark', { cfi: hit.key, ...around(doc, c.index, hit.range), ...boxOf(hit.range) }); return }
+      post('tap', { x: p.left / innerWidth, y: p.top / innerHeight })
+    })
   })
 }
 watch(document)
@@ -132,6 +186,9 @@ const turn = async (d) => {
   turning = false
   over()
 }
+
+// Every new layout starts its page a little earlier, so while settings are tried the place stays the one they started from.
+let home = null
 
 const flat = (items, level = 0, out = []) => { for (const i of items ?? []) { out.push({ id: i.id, label: (i.label ?? '').replace(/\s+/g, ' ').trim(), href: i.href, level }); flat(i.subitems, level + 1, out) } return out }
 
@@ -217,7 +274,6 @@ window.R = {
         footnote(a, href).catch(() => null).then((text) => text ? post('note', { text, href }) : post('jump', { href }))
       })
       view.addEventListener('draw-annotation', ({ detail: { draw, annotation } }) => draw(drawMark, annotation))
-      view.addEventListener('show-annotation', ({ detail: { value, range } }) => { consumed = true; if (!hadSelection) post('mark', { cfi: value, ...boxOf(range) }) })
       view.addEventListener('create-overlay', ({ detail: { index } }) => { for (const m of marks.values()) if (m.index === index) view.addAnnotation(m).catch(() => {}) })
       await view.open(book)
       toc = flat(book.toc)
@@ -235,11 +291,18 @@ window.R = {
       post('shown')
     } catch (e) { fail(e) }
   },
-  look(l) { look = l; attributes(); this.redraw() },
-  next: () => turn(1),
-  prev: () => turn(-1),
-  goTo: (t) => jump(() => view.goTo(t)),
-  goToFraction: (f) => jump(() => view.goToFraction(f)),
+  look(l) { home ??= view?.lastLocation?.cfi; look = l; attributes(); this.redraw() },
+  /** Lays the page out from the start, as opening the book does, and says when it is there. */
+  async fresh() {
+    try {
+      const r = view?.renderer, at = home ?? view?.lastLocation?.cfi
+      if (r?.reload && at) await jump(() => r.reload((doc) => rangeOf(doc, at) ?? 0))
+    } finally { requestAnimationFrame(() => requestAnimationFrame(() => post('fresh'))) }
+  },
+  next() { home = null; turn(1) },
+  prev() { home = null; turn(-1) },
+  goTo(t) { home = null; return jump(() => view.goTo(t)) },
+  goToFraction(f) { home = null; return jump(() => view.goToFraction(f)) },
   /** Replaces every highlight with [list]. */
   marks(list) {
     const next = new Map(list.map((m) => [m.value, m]))

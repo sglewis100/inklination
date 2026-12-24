@@ -31,11 +31,11 @@ class Mark(val key: String, @Volatile var id: Int, val cfi: String?, val pdf: JS
 }
 
 /** A bookmark. */
-class Star(val key: String, @Volatile var id: Int, val cfi: String?, val page: Int?, val title: String, val made: String, var gone: Boolean = false) {
-    fun json(): JSONObject = JSONObject().put("key", key).put("id", id).put("cfi", cfi).put("page", page).put("title", title).put("made", made).put("gone", gone)
+class Star(val key: String, @Volatile var id: Int, val cfi: String?, val page: Int?, @Volatile var title: String, val made: String, var gone: Boolean = false, var changed: Boolean = false) {
+    fun json(): JSONObject = JSONObject().put("key", key).put("id", id).put("cfi", cfi).put("page", page).put("title", title).put("made", made).put("gone", gone).put("changed", changed)
     companion object {
         fun saved(o: JSONObject) = Star(o.getString("key"), o.optInt("id"), if (o.isNull("cfi")) null else o.getString("cfi"), if (o.isNull("page")) null else o.getInt("page"),
-            o.optString("title"), o.optString("made"), o.optBoolean("gone"))
+            o.optString("title"), o.optString("made"), o.optBoolean("gone"), o.optBoolean("changed"))
         fun sent(o: JSONObject) = Star(UUID.randomUUID().toString(), o.getInt("id"), if (o.isNull("cfi")) null else o.getString("cfi"),
             if (o.isNull("pageIndex")) null else o.getInt("pageIndex"), o.optString("title"), o.optString("createdAt"))
     }
@@ -97,7 +97,7 @@ class Journal(val book: Int, private val at: File) {
         try { t.writeText(o.toString()); if (!t.renameTo(at)) throw IOException() } catch (e: IOException) { android.util.Log.w("Inklination", "reading record not saved") }
     }
 
-    val waiting: Boolean @Synchronized get() = moved || times.isNotEmpty() || status != null || stars5 != null || marks.any { it.id == 0 || it.changed || it.gone } || stars.any { it.id == 0 || it.gone }
+    val waiting: Boolean @Synchronized get() = moved || times.isNotEmpty() || status != null || stars5 != null || marks.any { it.id == 0 || it.changed || it.gone } || stars.any { it.id == 0 || it.gone || it.changed }
     @Synchronized fun shown(): List<Mark> = marks.filter { !it.gone }
     @Synchronized fun starred(): List<Star> = stars.filter { !it.gone }
 
@@ -230,18 +230,29 @@ object Sync {
             j.stars.toList()
         }
         val old = here.filter { it.id != 0 }.map { it.id }.toSet()
+        val renamed = HashSet<Int>()
         for (s in here) {
             if (s.gone) { attempt { Api.delete("$path/${s.id}") }; synchronized(j) { j.stars.remove(s) } }
             else if (s.id == 0) {
                 val o = JSONObject().put("title", s.title.take(500).ifBlank { "Bookmark" })
                 if (s.cfi != null) o.put("cfi", s.cfi) else o.put("page", s.page).put("bookFileId", file)
+                val sent = s.title
                 attempt { s.id = JSONObject(Api.post(path, o)).getInt("id") }
+                synchronized(j) { if (s.title == sent) s.changed = false }
+            } else if (s.changed) {
+                val sent = s.title
+                attempt { Api.patch("$path/${s.id}", JSONObject().put("title", sent.take(500))) }
+                synchronized(j) { if (s.title == sent) s.changed = false }
+                renamed.add(s.id)
             }
         }
         synchronized(j) {
             val ids = there.map { it.id }.toSet()
             j.stars.removeAll { it.id in old && it.id !in ids && !it.gone }
-            for (t in there) if (j.stars.none { it.id == t.id } && here.none { it.id == t.id && it.gone }) j.stars.add(t)
+            for (t in there) {
+                val s = j.stars.firstOrNull { it.id == t.id }
+                if (s == null) { if (here.none { it.id == t.id && it.gone }) j.stars.add(t) } else if (!s.changed && s.id !in renamed) s.title = t.title
+            }
             j.save()
         }
     }
