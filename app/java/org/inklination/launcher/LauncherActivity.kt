@@ -60,7 +60,8 @@ class LauncherActivity : Activity() {
         Prefs.init(this)
         Theme.load(this)
         Local.load()
-        work({ Tls.init(this) }, {}) {}
+        // Sync that could not be set up at sign-in, or whose key has changed since, is put right quietly.
+        work({ Tls.init(this); if (saved == null && Api.signedIn) Api.setUpSync() }, {}) {}
         if (Build.VERSION.SDK_INT >= 23) {
             window.statusBarColor = WHITE
             @Suppress("DEPRECATION")

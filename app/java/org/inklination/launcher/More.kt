@@ -318,7 +318,7 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
     private var sync: Api.Sync? = null
 
     override fun open() { if (Api.signedIn) checkSync() }
-    private fun checkSync() = work({ Api.setUpSync() }, { said = it; redraw() }) { sync = it; redraw() }
+    private fun checkSync() { said = null; work({ Api.setUpSync() }, { said = it; redraw() }) { sync = it; redraw() } }
     private fun fail(s: String) { busy = null; found = false; said = s; redraw() }
 
     private fun test() {
@@ -346,7 +346,12 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
             e.setOnEditorActionListener { _, _, _ -> if (Api.signedIn) connect() else enter(); true } }
     }
 
-    private fun connect() { a.hideKeyboard(); val s = secret; work({ Api.connectSync(s) }, { said = it; redraw() }) { secret = ""; said = null; sync = Api.Sync.READY; redraw() } }
+    private fun trySync(what: String, run: () -> Unit) {
+        if (busy != null) return
+        a.hideKeyboard(); busy = what; said = null; redraw()
+        work(run, { busy = null; said = it; redraw() }) { busy = null; secret = ""; sync = Api.Sync.READY; redraw() }
+    }
+    private fun connect() { val s = secret; trySync("Connecting") { Api.connectSync(s) } }
 
     override fun build(): View = with(k) {
         val top = row(m.s(12), iconButton(R.drawable.ic_prev, "Back") { a.back() }, title(if (m.narrow) "Server" else "BookOrbit server").weight()).size(MATCH, m.tap)
@@ -356,15 +361,16 @@ class ServerScreen(a: LauncherActivity) : Screen(a) {
             fun fact(l: String, v: String) = col(0, row(m.s(12), text(l, 16), text(v, 16, bold = true).weight().apply { gravity = Gravity.END }).size(MATCH, m.s(50)), line(1f))
             val ask = if (sync != Api.Sync.NEEDS_PASSWORD) null else {
                 val (e, v) = field("KOReader password", secret, hidden); watch(e, true) { secret = it }
-                col(m.s(10), text("This account already has a KOReader login, \"${Prefs.sp.getString("koUser", "")}\". Enter its password once to sync reading progress and highlights.", 15, lines = 5), v, button("Turn on sync") { connect() }.size(MATCH, m.tap),
-                    button("Make a new password", filled = false) { work({ Api.replaceSyncPassword() }, { said = it; redraw() }) { said = null; sync = Api.Sync.READY; redraw() } }.size(MATCH, m.tap),
+                col(m.s(10), text("BookOrbit could not hand over the KOReader login \"${Prefs.sp.getString("koUser", "")}\". Enter its password once to sync.", 15, lines = 5), v,
+                    (busy ?: said)?.let { text(it, 15, bold = true, lines = 3) }, button("Turn on sync") { connect() }.size(MATCH, m.tap),
+                    button("Make a new password", filled = false) { trySync("Making a new password") { Api.replaceSyncPassword() } }.size(MATCH, m.tap),
                     text("A new password stops syncing on your other KOReader devices until you enter it there.", 14, lines = 2))
             }
             return@with col(m.gap, top, col(0, line(), fact("Server", Api.server.substringAfter("://")), fact("Signed in as", Api.user), fact("Last sync", Prefs.lastSync.ifEmpty { "Not yet" }),
-                fact("Reading progress", when (sync) { null -> "Checking"; Api.Sync.READY -> "Syncs"; Api.Sync.NEEDS_PASSWORD -> "Needs a password"; else -> "Not allowed for this account" })),
+                fact("Reading progress", when (sync) { null -> if (said == null) "Checking" else "Not connected"; Api.Sync.READY -> "Syncs"; Api.Sync.NEEDS_PASSWORD -> "Needs a password"; Api.Sync.OFF -> "Turned off in BookOrbit"; else -> "Not allowed for this account" })),
                 if (sync == Api.Sync.READY) Prefs.sp.getString("koPass", null)?.let { col(0, fact("KOReader login", Prefs.sp.getString("koUser", "")!!), fact("KOReader password", it), k.gapH(m.s(8)),
-                    text("Use these to sync another tablet with the same account.", 14, lines = 2)) } else null,
-                ask, said?.let { text(it, 15, lines = 3) },
+                    text("For KOReader on another device. Inklination does not need them.", 14, lines = 2)) } else null,
+                ask, if (ask == null) said?.let { text(it, 15, lines = 3) } else null,
                 button("Sign out", filled = false) { work({ Api.signOut() }) { sync = null; address = Prefs.sp.getString("server", "") ?: ""; redraw() } }.size(MATCH, m.tap),
                 text("Downloaded books stay on this device.", 15, lines = 2))
         }

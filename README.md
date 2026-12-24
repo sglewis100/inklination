@@ -76,8 +76,8 @@ Show your reading statistics, the cover of your current book or a picture of you
 ## Good to know
 
 - **Uninstalling removes downloaded books.** They live in the app's own folder. Your library on the server is not touched.
-- **Your password is not stored.** The app keeps the session's tokens in private storage, and makes a separate login for
-  KOReader's syncing.
+- **Your password is not stored.** The app keeps the session's tokens in private storage, and connects
+  KOReader's syncing for you, using your account's KOReader login or making one.
 - **It asks for no storage permission**, and has no ads or tracking.
 
 ## License

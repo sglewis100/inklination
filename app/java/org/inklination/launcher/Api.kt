@@ -119,7 +119,7 @@ object Api {
     }
 
     private fun forgetAccount() {
-        sp.edit().remove("access").remove("refresh").remove("apiKey").remove("user").remove("koUser").remove("koPass").commit()
+        sp.edit().remove("access").remove("refresh").remove("apiKey").remove("user").remove("koUser").remove("koPass").remove("koKey").commit()
         Prefs.dir("responses").listFiles()?.forEach { it.delete() }
         accountFile.delete()
     }
@@ -209,41 +209,70 @@ object Api {
     val accountFile: File get() = File(Prefs.shared("koreader"), "bookorbit_provision.lua")
     val koreaderReady: Boolean get() = accountFile.exists()
 
-    enum class Sync { READY, NEEDS_PASSWORD, NOT_ALLOWED }
+    enum class Sync { READY, NEEDS_PASSWORD, OFF, NOT_ALLOWED }
 
-    /** Makes a KOReader login on the server, unless the account already has one whose password we lack. */
+    /**
+     * Signs KOReader in with what the person has already signed in with. BookOrbit gives a signed-in account the key of
+     * its own KOReader login, inside the plugin download it offers. Only when it cannot is a password asked for.
+     */
     fun setUpSync(): Sync {
-        val known = sp.getString("koPass", null)
-        if (koreaderReady && known != null) {
-            // The password may have been replaced on another tablet since.
-            return try { connectSync(known); Sync.READY } catch (e: ApiError) { if (e.code == 401) Sync.NEEDS_PASSWORD else if (e.code == 403) Sync.NOT_ALLOWED else throw e }
+        val key = sp.getString("koKey", null) ?: sp.getString("koPass", null)?.let { md5(it) }
+        val name = sp.getString("koUser", null)
+        if (koreaderReady && key != null && name != null) {
+            // The password may have been replaced elsewhere since.
+            try { tryKey(name, key); saveSync(name, key); return Sync.READY } catch (e: ApiError) { if (e.code != 401 && e.code != 403) throw e }
         }
         return try {
             val now = get("/koreader/credentials").trim()
             if (now.startsWith("{")) {
-                sp.edit().putString("koUser", JSONObject(now).getString("username")).commit()
-                return Sync.NEEDS_PASSWORD
+                val o = JSONObject(now)
+                val login = o.getString("username")
+                sp.edit().putString("koUser", login).commit()
+                if (!o.optBoolean("syncEnabled", true)) return Sync.OFF
+                val given = givenKey() ?: return Sync.NEEDS_PASSWORD
+                try { tryKey(login, given) } catch (e: ApiError) { if (e.code == 401) return Sync.NEEDS_PASSWORD else throw e }
+                saveSync(login, given)
+                return Sync.READY
             }
             val password = newPassword()
             val base = user.ifEmpty { "reader" }.padEnd(3, '_').take(80)
-            var name = base
-            try { post("/koreader/credentials", JSONObject().put("username", name).put("password", password)) } catch (e: ApiError) {
+            var login = base
+            try { post("/koreader/credentials", JSONObject().put("username", login).put("password", password)) } catch (e: ApiError) {
                 if (e.code != 409) throw e
-                name = base + "-" + password.take(6)
-                post("/koreader/credentials", JSONObject().put("username", name).put("password", password))
+                login = base + "-" + password.take(6)
+                post("/koreader/credentials", JSONObject().put("username", login).put("password", password))
             }
-            sp.edit().putString("koUser", name).commit()
-            saveSync(name, password)
+            saveSync(login, md5(password), password)
             Sync.READY
         } catch (e: ApiError) { if (e.code == 403) Sync.NOT_ALLOWED else throw e }
     }
 
-    fun connectSync(password: String) {
-        val name = sp.getString("koUser", null) ?: throw ApiError(0, "Sign in again first.")
-        try { raw(server, "GET", "/koreader/users/auth", null, mapOf("x-auth-user" to name, "x-auth-key" to md5(password))) } catch (e: ApiError) {
-            throw if (e.code == 401 || e.code == 403) ApiError(e.code, "That KOReader password was not accepted.") else e
+    /** The key in BookOrbit's ready-made plugin download, or null when this server or account has none to give. */
+    private fun givenKey(): String? = try {
+        authed { h ->
+            val c = open(server, "/koreader/plugin-package?origin=" + enc(server), "GET", h)
+            try {
+                java.util.zip.ZipInputStream(check(c).inputStream.buffered()).use { z ->
+                    generateSequence { z.nextEntry }.firstOrNull { it.name.endsWith("/bookorbit_provision.lua") }
+                        ?.let { Regex("userkey\\s*=\\s*[\"']([0-9a-fA-F]{32})[\"']").find(z.readBytes().toString(Charsets.UTF_8))?.groupValues?.get(1) }
+                }
+            } finally { c.disconnect() }
         }
-        saveSync(name, password)
+    } catch (e: ApiError) { if (e.code == 0) throw e else null }
+
+    private fun tryKey(name: String, key: String) { raw(server, "GET", "/koreader/users/auth", null, mapOf("x-auth-user" to name, "x-auth-key" to key)) }
+
+    fun connectSync(password: String) {
+        if (password.isEmpty()) throw ApiError(0, "Enter the KOReader password first.")
+        val name = sp.getString("koUser", null) ?: throw ApiError(0, "Sign in again first.")
+        try { tryKey(name, md5(password)) } catch (e: ApiError) {
+            throw when (e.code) {
+                401 -> ApiError(401, "That KOReader password was not accepted.")
+                429 -> ApiError(429, "Too many tries. Wait a few minutes, then try again.")
+                else -> e
+            }
+        }
+        saveSync(name, md5(password), password)
     }
 
     /** For when nobody knows the KOReader password any more. Other readers using it must be given the new one. */
@@ -251,7 +280,7 @@ object Api {
         val name = sp.getString("koUser", null) ?: throw ApiError(0, "Sign in again first.")
         val password = newPassword()
         authed { raw(server, "PATCH", "/koreader/credentials", JSONObject().put("password", password).toString(), it) }
-        saveSync(name, password)
+        saveSync(name, md5(password), password)
     }
 
     /** Short enough to type on another tablet; without letters and digits that look alike. */
@@ -261,9 +290,13 @@ object Api {
         return (1..3).joinToString("-") { (1..4).map { from[r.nextInt(from.length)] }.joinToString("") }
     }
 
-    private fun saveSync(name: String, password: String) {
-        sp.edit().putString("koPass", password).commit()
-        accountFile.writeText("return { server_url = ${lua(server)}, username = ${lua(name)}, userkey = ${lua(md5(password))}, generated_at = ${System.currentTimeMillis()} }\n")
+    /** The [password] is kept only when it is known, to show it for use in KOReader elsewhere. */
+    private fun saveSync(name: String, key: String, password: String? = null) {
+        val same = koreaderReady && sp.getString("koUser", null) == name && sp.getString("koKey", null) == key
+        val shown = password ?: sp.getString("koPass", null)?.takeIf { md5(it) == key }
+        sp.edit().putString("koUser", name).putString("koKey", key).putString("koPass", shown).commit()
+        if (same) return
+        accountFile.writeText("return { server_url = ${lua(server)}, username = ${lua(name)}, userkey = ${lua(key)}, generated_at = ${System.currentTimeMillis()} }\n")
     }
 
     /** A Lua string holding exactly [s]: anything but plain letters and digits is written as its byte. */

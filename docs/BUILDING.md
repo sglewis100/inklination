@@ -14,7 +14,9 @@
   permission is needed, but **uninstalling the app removes downloaded books**.
 - The server password is never stored. The session's tokens are kept in private app storage. The KOReader plugin signs
   in with a login of its own, kept in `koreader/bookorbit_provision.lua`.
-  The launcher also keeps that login's password in private storage, to show it for use on another tablet.
+  When the account already has a KOReader login, the launcher takes its key from the ready-made plugin download that
+  BookOrbit gives a signed-in account (`/koreader/plugin-package`), and asks for the password only if that fails.
+  A password the launcher made or was given is kept in private storage, to show it for use on another device.
 
 ## Building
 
