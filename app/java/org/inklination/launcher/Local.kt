@@ -51,7 +51,7 @@ object Local {
      */
     fun tidy(c: Context): Int {
         if (!Prefs.tidy || !Api.signedIn) return 0
-        val done = synchronized(this) { books.values.map { it.first }.filter { it.id !in keep && ended(it) } }
+        val done = synchronized(this) { books.values.map { it.first }.filter { it.id > 0 && it.id !in keep && ended(it) } }
         var n = 0
         for (b in done) {
             val s = JSONObject(Api.get("/books/${b.id}")).optJSONObject("readStatus")?.optString("status")

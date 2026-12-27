@@ -151,6 +151,7 @@ class ReaderActivity : Activity(), PaperView.Listener {
         val id = intent.getIntExtra("book", 0)
         val book = Local.book(id); val f = Local.file(id)
         if (book == null || f == null) { toast("That book is not on this device."); finish(); return }
+        reading = id
         b = book; file = f; j = Journal.of(id); look = Look.of(j)
         timer = Timer(j, b.fileId) { now.part }
         Prefs.lastOpened = id; Prefs.openedAt = System.currentTimeMillis(); Prefs.again = if (b.finished) id else 0; Prefs.elsewhere = 0
@@ -171,12 +172,12 @@ class ReaderActivity : Activity(), PaperView.Listener {
         Rest(root)
         registerReceiver(ticks, IntentFilter().apply { addAction(Intent.ACTION_TIME_TICK); addAction(Intent.ACTION_BATTERY_CHANGED) })
         // A book never opened here starts where it was left elsewhere, so that answer is waited for a moment.
-        if (j.place == null && Api.signedIn) {
+        if (j.place == null && Api.signedIn && j.tracked) {
             var gone = false
             val go = { p: Place? -> if (!gone) { gone = true; if (p != null) synchronized(j) { j.place = p; j.save() }; begin(null) } }
             main.postDelayed({ go(null) }, 6000)
             work({ remote() }, { go(null) }) { r -> r?.let { synchronized(j) { j.known = it.second } }; go(r?.first) }
-        } else { begin(null); if (Api.signedIn) work({ remote() }, {}) { r -> if (r != null) compare(r.first, r.second) } }
+        } else { begin(null); if (Api.signedIn && j.tracked) work({ remote() }, {}) { r -> if (r != null) compare(r.first, r.second) } }
         Sync.book(b.id) { main.post { if (!isDestroyed) { sendMarks(); bars() } } }
     }
 
@@ -511,7 +512,7 @@ class ReaderActivity : Activity(), PaperView.Listener {
         "goal" -> "${(Today.seconds() + timer.session() / 1000) / 60} of ${Prefs.goal} min"
         "battery" -> "Battery ${getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%"
         "wifi" -> { val m = getSystemService(android.net.ConnectivityManager::class.java); val n = m.getNetworkCapabilities(m.activeNetwork); if (n == null) "Offline" else if (n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) "Wi-Fi" else "Online" }
-        "sync" -> if (!Api.signedIn) "Not signed in" else if (Sync.busy) "Syncing" else if (j.waiting) "To be synced" else "Synced"
+        "sync" -> if (!j.tracked) "Not tracked" else if (!Api.signedIn) "Not signed in" else if (Sync.busy) "Syncing" else if (j.waiting) "To be synced" else "Synced"
         "bookmark" -> if (starHere() != null) "Bookmarked" else ""
         "highlights" -> j.shown().count { it.cfi != null || it.pdf != null }.let { if (it == 1) "1 highlight" else "$it highlights" }
         else -> ""
@@ -632,10 +633,16 @@ class ReaderActivity : Activity(), PaperView.Listener {
     override fun onDestroy() {
         if (::holder.isInitialized) { unregisterReceiver(ticks); main.removeCallbacksAndMessages(null); web?.let { holder.removeView(it); it.destroy() }; paper?.close() ?: sheets?.close() }
         pool.shutdown(); disk.shutdown()
+        if (::b.isInitialized && reading == b.id) reading = 0
         super.onDestroy()
     }
 
-    companion object { const val OLDEST = 90 }
+    companion object {
+        const val OLDEST = 90
+        /** The book that is open, or 0. */
+        @Volatile var reading = 0
+            private set
+    }
 }
 
 /** What a status bar can show. The names are kept in settings. */

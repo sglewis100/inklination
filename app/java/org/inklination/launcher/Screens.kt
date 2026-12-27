@@ -33,7 +33,7 @@ internal fun Screen.tap(b: Book) {
 internal fun Screen.note(b: Book): String {
     val here = Local.file(b.id) != null
     val p = Local.progress(b) ?: 0f
-    return when { b.finished -> "Finished"; p > 0.005f -> "Reading, ${percent(p)}"; here -> "On device"; else -> "On server" }
+    return when { b.finished -> "Finished"; p > 0.005f -> "Reading, ${percent(p)}"; b.id < 0 -> "Not in BookOrbit"; here -> "On device"; else -> "On server" }
 }
 
 internal fun Screen.cover(b: Book, w: Int, caption: Boolean): View {
@@ -172,6 +172,7 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
     }
 
     override fun open() {
+        Updates.daily(a)
         // Signed out, what was read here since still counts.
         if (!Api.signedIn) { stats = stats?.let { ReadingStats.cached() }; return }
         val lost = offline
@@ -243,12 +244,13 @@ class HomeScreen(a: LauncherActivity) : Screen(a) {
             val head = m.s(16) * 3 / 2 + m.s(9)
             val sideways = m.wpx > m.hpx
             // The first page: the current book, today's figures, and as many sections as still fit, in the chosen order.
-            val start: LinearLayout = when {
+            val main: LinearLayout = when {
                 now != null -> col(m.gap, hero(now), if (Api.signedIn) null else message("You are signed out of BookOrbit. Books on this device still open.", "Sign in") { a.go(ServerScreen(a)) }, figures())
                 parts.isEmpty() -> col(m.gap, title("Nothing open yet"), message(if (offline) "The server could not be reached, and no books are saved on this device." else "Pick something from your library to start reading.",
                     "Open library") { a.go(LibraryScreen(a, Shelf("All Books")), clear = true) })
                 else -> col(m.gap, title("Nothing open yet"))
             }
+            val start = updateNotice()?.let { col(m.gap, it, main) } ?: main
             start.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             val left = room - start.measuredHeight - m.gap
             val fits = when { left < head + m.px(96) -> 0; else -> max(1, (left + m.gap) / (head + m.px(150) + m.gap)) }
@@ -629,10 +631,11 @@ class BookScreen(a: LauncherActivity, private val b: Book, override val tab: Str
     private var extra = emptyList<Pair<String, String>>()
     private var page = 0
     private var opening = false
+    private var said: String? = null
 
     override fun open() {
         if (get && b.fileId != 0 && Local.file(b.id) == null) fetch()
-        if (Api.signedIn) live("/books/${b.id}") { s ->
+        if (Api.signedIn && b.id > 0) live("/books/${b.id}") { s ->
             val o = JSONObject(s)
             fun str(k: String) = if (o.isNull(k)) "" else o.optString(k)
             ratings = (o.optJSONArray("communityRatings")?.objects() ?: emptyList()).filter { it.optDouble("rating", 0.0) > 0 }
@@ -665,6 +668,9 @@ class BookScreen(a: LauncherActivity, private val b: Book, override val tab: Str
         val facts = listOfNotNull(b.series?.let { "Series" to it }, "Status" to note(b), if (b.fileId != 0) "File" to listOf(b.format.uppercase(), size(b.size)).filter { it.isNotEmpty() }.joinToString(", ") else null) + extra
         val top = col(m.gap, row(m.s(if (m.narrow) 14 else 22), CoverView(a, b, w, m.px(2)), col(m.s(6), text(b.title, if (m.narrow) 24 else 32, lines = 4, font = Theme.display), text(b.authors.joinToString(", ").ifEmpty { b.author }, 17, lines = 2)).weight(), align = Gravity.TOP),
             s?.error?.let { text(it, 15, bold = true, lines = 3) }, main)
+        // A copy that was read without BookOrbit can still go there, with the place and highlights in it.
+        val send = if (b.id > 0 || !here) null else col(m.s(8), text("This copy is not in BookOrbit, so your place and highlights are only kept on this tablet.", 15, lines = 4), said?.let { text(it, 15, bold = true, lines = 3) },
+            button("Add to BookOrbit", filled = false) { said = null; pickLibrary(0, { said = it; redraw() }) { l -> val j = Adding.send(a, b, l); a.swap(this@BookScreen, AddingScreen(a, j.key)) } }.size(MATCH, m.tap))
         val stars = if (ratings.isEmpty()) null else col(m.s(10), head("Community ratings"), grid(if (m.narrow) 2 else 3, m.s(10), m.s(10), ratings.take(if (m.narrow) 4 else 6).map { r ->
             col(m.s(5), text(r.from, 14, bold = true), row(m.s(8), text(String.format(Locale.getDefault(), "%.2f", r.stars), 24, font = Theme.display), stars(r.stars)),
                 text(if (r.count == 1) "1 rating" else if (r.count > 0) String.format(Locale.getDefault(), "%,d ratings", r.count) else "out of 5", 13)).apply {
@@ -672,7 +678,7 @@ class BookScreen(a: LauncherActivity, private val b: Book, override val tab: Str
         val list = col(0, line(), *facts.map { (l, v) -> col(0, row(m.s(12), text(l, 16), text(v, 16, bold = true).weight().apply { gravity = Gravity.END }).size(MATCH, m.s(44)), line(1f)) }.toTypedArray())
         val words = if (about.isEmpty()) null else col(m.s(8), head("About this book"), text(about, 16, lines = if (m.small) 14 else 18, font = Theme.reading))
         val drop = if (here) button("Remove from device", filled = false) { Local.remove(b.id); redraw() }.size(MATCH, m.tap) else null
-        col(m.gap, header("Book"), flow({ page }, { page = it; redraw() }, listOfNotNull(top, stars, list, drop, words)).fillH())
+        col(m.gap, header("Book"), flow({ page }, { page = it; redraw() }, listOfNotNull(top, send, stars, list, drop, words)).fillH())
     }
 
     /** Five stars, filled as far as the rating goes. */
@@ -784,10 +790,11 @@ class AddScreen(a: LauncherActivity) : Screen(a) {
     private var side = 0
     private class Up(val name: String, val uri: Uri, var state: String)
     private val ups = ArrayList<Up>()
+    private var page = 0
 
     override fun build(): View = with(k) {
-        col(m.gap, header("Add books"), segments(if (m.narrow) listOf("Download", "Upload") else listOf("Download from BookOrbit", "Upload from this device"), side) { side = it; redraw() },
-            if (side == 0) get().fillH() else put().fillH())
+        col(m.gap, header("Add books"), segments(if (m.narrow) listOf("BookOrbit", "Catalogs", "Tablet") else listOf("BookOrbit", "Catalogs", "This tablet"), side) { side = it; redraw() },
+            (if (side == 0) get() else if (side == 1) catalogs({ page }, { page = it; redraw() }) else put()).fillH())
     }
 
     private fun get(): View = with(k) {
@@ -824,7 +831,7 @@ class AddScreen(a: LauncherActivity) : Screen(a) {
             work({ Api.upload(x.name, a.contentResolver.getType(u) ?: "application/octet-stream") { a.contentResolver.openInputStream(u) ?: throw java.io.IOException("cannot open") } },
                 { x.state = it; redraw() }) { x.state = "Uploaded"; redraw() }
         }
-        side = 1
+        side = 2
         redraw()
     }
 }

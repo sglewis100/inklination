@@ -94,9 +94,20 @@ class LauncherActivity : Activity() {
         @Suppress("DEPRECATION", "UNCHECKED_CAST")
         val kept = lastNonConfigurationInstance as? List<Screen>
         if (kept.isNullOrEmpty()) go(HomeScreen(this), clear = true) else { kept.forEach { it.a = this }; stack.addAll(kept); show() }
-        whenStored { applyScreen(); show(); if (saved == null) { find(intent); work({ leftovers() }, {}) {} } }
+        whenStored { applyScreen(); show(); if (saved == null) { find(intent); work({ leftovers(); Adding.tidy() }, {}) {} }; news() }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(online)
         Downloads.changed = { val c = current; if (c is BookScreen && resumed) c.arrived(); if (c is AddScreen || c is AddListScreen || c is BookScreen || c is SearchScreen || c is HomeScreen) show() }
+        Updates.changed = { val c = current; if (c is UpdateScreen && resumed) c.arrived(); if (c is UpdateScreen || c is AboutScreen || c is HomeScreen) show() }
+        Adding.changed = { val c = current; if (c is AddingScreen) c.arrived() else if (c is AddScreen || c is CatBookScreen) show() }
+    }
+
+    /** After an update, what was new; after the permission to install was given, on with the installation. */
+    private fun news() {
+        val done = Updates.arrived(this)
+        val waits = Prefs.updateWait
+        if (done != null) go(NewsScreen(this, done, true))
+        else if (waits.isNotEmpty() && Updates.step == Updates.Step.READY && Updates.newer(this)?.version == waits && Updates.allowed(this)) { go(UpdateScreen(this, true)); if (resumed) (current as UpdateScreen).arrived() }
+        Prefs.updateWait = ""
     }
 
     /** Android 12 and newer restart the activity when the wallpaper changes, so the open screens are carried over. */
@@ -123,6 +134,7 @@ class LauncherActivity : Activity() {
         if (seen) { (current as? HomeScreen)?.open(); show() }
         seen = true
         resumed = true
+        (current as? UpdateScreen)?.arrived()
         Sync.rest()
         tidy()
         LockArt.update(this)
@@ -152,7 +164,7 @@ class LauncherActivity : Activity() {
         if (Prefs.awake == "always") window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    override fun onDestroy() { Downloads.changed = null; getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online); pool.shutdown(); super.onDestroy() }
+    override fun onDestroy() { Downloads.changed = null; Updates.changed = null; Adding.changed = null; getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online); pool.shutdown(); super.onDestroy() }
 
     fun go(s: Screen, clear: Boolean = false) { hideKeyboard(); if (clear) stack.clear(); stack.add(s); s.open(); show() }
     /** Shows [s] in place of [old], so that going back skips it. */

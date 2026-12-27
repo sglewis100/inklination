@@ -185,7 +185,7 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
         fun link(n: String, icon: Int, on: () -> Unit) = button(n, filled = false, trailing = icon, spread = true, size = if (m.narrow) 14 else 16) { on() }
         val links = grid(2, gx, gx, listOf(link(if (m.narrow) "Server" else "BookOrbit server", R.drawable.ic_next) { a.go(ServerScreen(a)) }, link("Android settings", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_SETTINGS)) },
             link("Home screen", R.drawable.ic_next) { a.go(HomePartsScreen(a)) }, link(if (m.narrow) "Screen, files" else "Screen and downloads", R.drawable.ic_next) { a.go(OptionsScreen(a)) },
-            link("Home app", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_HOME_SETTINGS)) }, link("About", R.drawable.ic_next) { a.go(AboutScreen(a)) }), m.tap)
+            link("Home app", R.drawable.ic_out) { a.launch(Intent(Settings.ACTION_HOME_SETTINGS)) }, link(if (m.narrow) "About" else "About and updates", R.drawable.ic_next) { a.go(AboutScreen(a)) }), m.tap)
         col(m.gap, top, flow({ page }, { page = it; redraw() }, listOf(links, font, color, back, lock)).fillH())
     }
 
@@ -213,30 +213,6 @@ class SettingsScreen(a: LauncherActivity) : Screen(a) {
             apply()
         } catch (e: Exception) { f.delete(); a.toast("That file is not a TTF or OTF font.") }
     }
-}
-
-class AboutScreen(a: LauncherActivity) : Screen(a) {
-    override val tab = "Settings"
-    private var page = 0
-    override fun build(): View = with(k) {
-        fun web(n: String, url: String) = button(n, filled = false, trailing = R.drawable.ic_out, spread = true, size = if (m.narrow) 14 else 16) { a.launch(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.size(MATCH, m.tap)
-        val app = col(m.gap, text("Inklination is a home screen for e-ink tablets that opens your BookOrbit library, with a reader of its own.", 17, lines = 9),
-            text("Version ${a.packageManager.getPackageInfo(a.packageName, 0).versionName}", 16, bold = true),
-            text("Free software under the GNU Affero General Public License, version 3, without warranty. You may use, study, share and change it.", 15, lines = 8),
-            web("Inklination source code", "https://github.com/sglewis100/inklination"))
-        // The wording here is set by BookOrbit's ADDITIONAL_TERMS.md, in app/assets/reader. Keep it, and keep the date current.
-        val orbit = col(m.gap, web("Powered by BookOrbit", "https://github.com/bookorbit/bookorbit"),
-            text("Copyright (C) 2025-2026 neon.\nAdditional copyright is held by the respective BookOrbit contributors.\nOriginal project: https://github.com/bookorbit/bookorbit", 15, lines = 8))
-        val terms = col(m.gap, text("Licensed under the GNU Affero General Public License, version 3 only, with additional terms. This software is provided without warranty. You may redistribute and modify it under those terms.", 15, lines = 10),
-            text("This is a modified version of BookOrbit and is not an official BookOrbit release. Modified 24 December 2026.", 15, bold = true, lines = 6))
-        val others = col(m.gap, head("Also inside"),
-            text("foliate-js by John Factotum, which lays out books. MIT License. Changed by BookOrbit and for Inklination.", 15, lines = 5),
-            text("MuPDF by Artifex Software, which shows PDF files. GNU Affero General Public License, version 3.", 15, lines = 5),
-            text("zip.js by Gildas Lormeau (BSD License) and fflate by Arjun Barrett (MIT License), which unpack books. noble-hashes by Paul Miller (MIT License).", 15, lines = 5),
-            text("Text is set in Noto Serif and Noto Sans, under the SIL Open Font License.", 15, lines = 4))
-        col(m.gap, header(), flow({ page }, { page = it; redraw() }, listOf(app, orbit, terms, others)).fillH())
-    }
-    private fun header() = with(k) { row(m.s(12), iconButton(R.drawable.ic_prev, "Back") { a.back() }, title("About").weight()).size(MATCH, m.tap) }
 }
 
 class ColorScreen(a: LauncherActivity) : Screen(a) {

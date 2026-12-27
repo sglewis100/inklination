@@ -61,6 +61,25 @@ object Prefs {
     var elsewhere by Num("elsewhere", 0)
     var lastSync by Str("lastSync", "")
 
+    // Updates of this app
+    /** Whether GitHub is asked for a newer version once a day. */
+    var lookDaily by Flag("lookDaily", true)
+    /** When it last answered, in milliseconds. */
+    var checked: Long get() = sp.getLong("checked", 0L); set(v) { sp.edit().putLong("checked", v).apply() }
+    /** The newest version there, and what was new in the one that is running. */
+    var release by Str("release", "")
+    var ownNotes by Str("ownNotes", "")
+    /** The version that was handed to Android, until it is known how that went. */
+    var installing by Str("installing", "")
+    /** The version whose installation waits for Android's permission. */
+    var updateWait by Str("updateWait", "")
+    var skipUpdate by Str("skipUpdate", "")
+    /** The day the notice was put off. */
+    var laterUpdate by Str("laterUpdate", "")
+
+    /** The other catalogs that books are added from, with their sign-ins. */
+    var catalogs by Str("catalogs", "[]")
+
     /** "auto", "portrait" or "landscape". */
     var turn by Str("turn", "auto")
     /** "off", "reading" or "always". */

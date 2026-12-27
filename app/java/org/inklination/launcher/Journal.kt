@@ -97,7 +97,9 @@ class Journal(val book: Int, private val at: File) {
         try { t.writeText(o.toString()); if (!t.renameTo(at)) throw IOException() } catch (e: IOException) { android.util.Log.w("Inklination", "reading record not saved") }
     }
 
-    val waiting: Boolean @Synchronized get() = moved || times.isNotEmpty() || status != null || stars5 != null || marks.any { it.id == 0 || it.changed || it.gone } || stars.any { it.id == 0 || it.gone || it.changed }
+    /** Books with a number below zero are not in BookOrbit, so nothing about them is sent. */
+    val tracked get() = book > 0
+    val waiting: Boolean @Synchronized get() = tracked && (moved || times.isNotEmpty() || status != null || stars5 != null || marks.any { it.id == 0 || it.changed || it.gone } || stars.any { it.id == 0 || it.gone || it.changed })
     @Synchronized fun shown(): List<Mark> = marks.filter { !it.gone }
     @Synchronized fun starred(): List<Star> = stars.filter { !it.gone }
 
@@ -111,6 +113,12 @@ class Journal(val book: Int, private val at: File) {
         fun of(book: Int): Journal { val f = File(folder(), "$book.json"); return open.getOrPut(f.path) { Journal(book, f) } }
         fun exists(book: Int) = File(folder(), "$book.json").exists()
         fun all(): List<Journal> = folder().listFiles().orEmpty().mapNotNull { it.name.removeSuffix(".json").toIntOrNull() }.map { of(it) }
+        /** Gives what was read and marked in one book to another that holds the same file, unless that one has a record of its own. */
+        fun move(from: Int, to: Int) {
+            val f = File(folder(), "$from.json"); val t = File(folder(), "$to.json")
+            open.remove(f.path)
+            if (t.exists()) f.delete() else { open.remove(t.path); f.renameTo(t) }
+        }
         fun now(): String = Instant.ofEpochMilli(System.currentTimeMillis() + Api.skew).toString()
     }
 }
@@ -126,7 +134,7 @@ object Sync {
     private fun denied(e: ApiError) = e.code in 400..499 && e.code !in listOf(401, 408, 429)
 
     /** Syncs one book. [done] is told, off the main thread, whether it all went through. */
-    fun book(id: Int, done: (Boolean) -> Unit = {}) = go({ one(Journal.of(id)) }, done)
+    fun book(id: Int, done: (Boolean) -> Unit = {}) = if (id > 0) go({ one(Journal.of(id)) }, done) else Unit
     /** Syncs every book with something left to send. */
     fun rest(done: (Boolean) -> Unit = {}) = go({ for (j in Journal.all()) if (j.waiting) one(j) }, done)
 
@@ -292,7 +300,7 @@ class Timer(private val j: Journal, private val file: Int, private val part: () 
         val ms = session()
         since = 0L
         if (running === this) running = null
-        if (ms < 10_000) return
+        if (ms < 10_000 || !j.tracked) return
         val end = part()
         Today.add((ms / 1000).toInt())
         fun iso(t: Long) = Instant.ofEpochMilli(t + Api.skew).toString()

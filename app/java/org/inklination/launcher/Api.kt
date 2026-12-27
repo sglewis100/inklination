@@ -233,6 +233,33 @@ object Api {
         } finally { c.disconnect() }
     }
 
+    /** Adds a book file to a library at once, without Book Dock. The answer has the new book's number. */
+    fun add(library: Int, name: String, file: File, line: (HttpURLConnection) -> Unit, progress: (Float) -> Unit): JSONObject = authed { h ->
+        val edge = "bookorbit" + UUID.randomUUID().toString().replace("-", "")
+        val c = open(server, "/libraries/$library/upload", "POST", h)
+        c.readTimeout = 180_000
+        line(c)
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$edge")
+            val head = "--$edge\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${name.replace("\"", "'")}\"\r\nContent-Type: application/octet-stream\r\n\r\n".toByteArray()
+            val tail = "\r\n--$edge--\r\n".toByteArray()
+            c.setFixedLengthStreamingMode(head.size + file.length() + tail.size)
+            var sent = 0L
+            try {
+                val o = try { c.outputStream } catch (e: javax.net.ssl.SSLException) { throw ApiError(0, "The server's security certificate was not accepted.") } catch (e: IOException) { throw ApiError(0, "Could not reach the server.") }
+                o.write(head)
+                file.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; o.write(b, 0, n); sent += n; progress(sent.toFloat() / file.length()) } }
+                o.write(tail); o.flush()
+            } catch (e: ApiError) { throw e } catch (e: IOException) {
+                // A server that refuses the file may answer and hang up before all of it was sent.
+                val code = try { c.responseCode } catch (x: IOException) { throw e }
+                if (code in 200..299) throw e
+            }
+            JSONObject(check(c).inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+        } finally { c.disconnect() }
+    }
+
     private fun hex(algorithm: String, s: String) = MessageDigest.getInstance(algorithm).digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     fun sha(s: String) = hex("SHA-256", s)
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")

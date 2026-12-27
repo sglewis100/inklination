@@ -482,7 +482,7 @@ class EndPanel(r: ReaderActivity) : Panel(r) {
     private var next: Pair<Int, String>? = null
     private var asked = false
     override fun opened() {
-        if (!Api.signedIn) return
+        if (!Api.signedIn || !r.j.tracked) return
         r.work({
             val o = JSONObject(Api.fetch("/books/${r.b.id}"))
             val s = o.optInt("seriesId")

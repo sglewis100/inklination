@@ -41,7 +41,7 @@ object Covers {
         val f = File(file(b).path + if (large) "-l" else "")
         if (!f.exists() && Looper.myLooper() == Looper.getMainLooper()) return null
         if (!f.exists()) try {
-            Api.download("/books/${b.id}/" + if (large) "cover" else "thumbnail", f)
+            if (b.cover.startsWith("cat:")) Opds.image(b.cover.drop(4), f) else Api.download("/books/${b.id}/" + if (large) "cover" else "thumbnail", f)
             trim()
         } catch (e: IOException) { return null }
         f.setLastModified(System.currentTimeMillis())

@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- For updating itself, when the person asks for it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- The home screen lists the apps on the tablet. -->
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
@@ -54,5 +57,6 @@
             android:showWhenLocked="true"
             android:taskAffinity="org.inklination.launcher.asleep"
             android:theme="@style/Launcher" />
+        <receiver android:name="org.inklination.launcher.UpdateReceiver" android:exported="false" />
     </application>
 </manifest>

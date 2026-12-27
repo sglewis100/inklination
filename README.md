@@ -32,6 +32,13 @@ Browse by series, author, library, collection or SmartScope, see what is new, or
 unread, finished or on device, sort 22 ways, and search everything. Download books to read offline, or send book files
 from the tablet to your server.
 
+### Books from other catalogs
+
+Add OPDS catalogs, such as Project Gutenberg or your own Calibre server, and pick books from them. Each book is first
+added to a library in BookOrbit and then downloaded from there, so your place, highlights and reading time are tracked
+like those of any other book. Books you already have are marked. This needs a BookOrbit account that may upload to the
+library. OPDS 2 catalogs and books that must be bought or borrowed are not supported.
+
 ![The library, and the ways to browse it](docs/images/library.png)
 
 ### Your history, notebook and requests
@@ -84,6 +91,11 @@ every screen.
 Lock the orientation, keep the screen on, and decide whether books may be downloaded or uploaded over mobile data. Books
 can download by themselves when you open them, and leave the tablet once you have finished them.
 
+### Updates from inside the app
+
+Once a day, on Wi-Fi, the app asks GitHub whether there is a newer version and shows one line on the home screen if there
+is. Nothing is downloaded or installed until you say so. You can turn this off in **Settings, About and updates**.
+
 ### A sleep screen for readers
 
 Let your tablet sleep with your reading statistics, the cover of your current book or a picture of your own on the screen.
@@ -112,11 +124,12 @@ themselves, so you choose Inklination's picture once in the tablet's settings; *
 ## Good to know
 
 - **Uninstalling removes downloaded books.** They live in the app's own folder. Your library on the server is not touched.
-- **Your password is not stored.** The app keeps the session's tokens in private storage, and
-  nothing else.
+- **Your BookOrbit password is not stored.** The app keeps the session's tokens in its private storage. Sign-ins for
+  other catalogs are kept there too, with their passwords, because those servers ask for them every time.
 - **Some of BookOrbit stays in BookOrbit.** It keeps a few features, such as the reading journal, for its official apps.
   The notebook here has your highlights and their notes. Requests need an account that is allowed to make them.
-- **It asks for no storage permission**, and has no ads or tracking.
+- **It asks for no storage permission**, and has no ads or tracking. Installing updates needs a permission that Android
+  asks you for the first time.
 
 ## License
 
