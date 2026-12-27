@@ -55,6 +55,8 @@ class Look(val o: JSONObject) {
         append("h1, h2, h3, h4, h5, h6, pre, code { -webkit-hyphens: none; hyphens: none; }\n")
         if (para > 0) append("p { margin-top: 0 !important; margin-bottom: ${para}em !important; }\n")
         append("pre { white-space: pre-wrap !important; }\n::selection { background: rgba(0,0,0,.22); }\na { color: inherit; }\nhtml, body { background: #fff !important; }\n")
+        // For steady() in reader.js: two characters without any width, so nothing moves.
+        append("[data-ink-lead]::before { content: '\\200B\\200B'; letter-spacing: 0; }\n")
         if (!Theme.color) append("body, body * { color: #000 !important; }\n")
     }
 

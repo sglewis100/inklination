@@ -147,10 +147,27 @@ const nearest = (doc, x, y) => {
   const b = onScreen(doc, best.getClientRects()[0])
   post('grip', { x: (b.left + b.right) / 2 / innerWidth, y: (b.top + b.bottom) / 2 / innerHeight })
 }
+// Android takes the hyphen it adds at the end of a line for the first letter of the paragraph's first text. When a selection
+// starts or ends at that letter, its handle goes to the last hyphen. Two characters without width (Look.kt) come before it.
+const steady = (doc) => {
+  const s = doc.getSelection()
+  if (!s?.rangeCount || s.isCollapsed) return
+  const css = (e, part) => doc.defaultView.getComputedStyle(e, part)
+  const { startContainer, endContainer } = s.getRangeAt(0)
+  for (const n of [startContainer, endContainer]) {
+    let e = n.nodeType === 1 ? n : n.parentElement
+    while (e && /^(inline|contents|ruby.*)$/.test(css(e).display)) e = e.parentElement
+    if (!e || e.hasAttribute('data-ink-lead') || !['none', 'normal'].includes(css(e, '::before').content)) continue
+    // A first letter with a look of its own would lose it, and is a text of its own already.
+    const own = css(e), first = css(e, '::first-letter')
+    if (['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'float', 'color', 'textTransform', 'initialLetter'].some((k) => own[k] !== first[k] && !(k === 'float' && first[k] === 'none'))) continue
+    e.setAttribute('data-ink-lead', '')
+  }
+}
 let waiting
 const watch = (doc) => {
   doc.addEventListener('pointerdown', () => { hadSelection = !!selection() }, true)
-  doc.addEventListener('selectionchange', () => { clearTimeout(waiting); waiting = setTimeout(tellSelection, 180) })
+  doc.addEventListener('selectionchange', () => { steady(doc); clearTimeout(waiting); waiting = setTimeout(tellSelection, 180) })
   doc.addEventListener('contextmenu', (e) => { e.preventDefault(); nearest(doc, e.clientX, e.clientY) })
   doc.addEventListener('click', (e) => {
     if (e.target.closest?.('a[href]')) return
